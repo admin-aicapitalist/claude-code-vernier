@@ -149,10 +149,10 @@ class SpendTest(unittest.TestCase):
             for k in ("CLAUDE_PLUGIN_OPTION_API_KEY", "CLAUDE_PLUGIN_OPTION_ASK_AT"):
                 os.environ.pop(k, None)
 
-    def test_auto_mode_holds_the_call_and_lets_the_same_call_through_once(self):
+    def test_bypass_mode_holds_the_call_and_lets_the_same_call_through_once(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))
-        inp = {**self.agent(), "permission_mode": "auto"}
+        inp = {**self.agent(), "permission_mode": "bypassPermissions"}
         with mock.patch.object(v, "api_estimate", fake_estimate):
             held = self.run_hook(inp)
             again = self.run_hook(inp)
@@ -164,12 +164,13 @@ class SpendTest(unittest.TestCase):
         running = [r for r in json.loads((Path(self.tmp.name) / "work.json").read_text()) if not r["done"]]
         self.assertEqual(len(running), 1, "the held call is not counted as running")
 
-    def test_default_mode_still_asks(self):
+    def test_default_and_auto_mode_ask(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))
-        with mock.patch.object(v, "api_estimate", fake_estimate):
-            out = self.run_hook({**self.agent(), "permission_mode": "default"})
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        for mode in ("default", "auto"):
+            with mock.patch.object(v, "api_estimate", fake_estimate):
+                out = self.run_hook({**self.agent(session=mode), "permission_mode": mode})
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", mode)
 
     def test_past_100_percent_every_subagent_is_asked_in_usd(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")
