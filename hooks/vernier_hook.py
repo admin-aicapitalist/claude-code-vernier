@@ -69,9 +69,11 @@ def session_start(inp: dict) -> dict | None:
         parts.append(f"1% of the window ~ USD {rate:.2f} list price ({src})")
     else:
         parts.append("still learning what 1% of your window costs")
-    line = v.install_statusline()
-    if not v.statusline_set():
-        parts.append(f"run /vernier:setup to see your plan's usage in the status line")
+    line = v.ensure_statusline()
+    if line == "added":
+        parts.append("status line turned on: your plan's usage shows at the bottom")
+    elif line == "other":
+        parts.append("you have your own status line; /vernier:setup switches it to Vernier's")
     if not v.env("VERNIER_API_KEY"):
         parts.append("no API key yet: run /plugin configure vernier@vernier")
     v.log({"event": "session_start", "session_id": inp.get("session_id")})
@@ -239,6 +241,15 @@ def main() -> int:
         elif event == "SubagentStop":
             v.stop_work(inp.get("session_id") or "unknown", inp.get("agent_type"))
         elif event == "PreToolUse":
+            sid = inp.get("session_id") or "unknown"
+            note = None
+            if v.first_time(f"statusline:{sid}") and v.ensure_statusline() == "added":
+                # installed mid-session: no start hook ran, so the first tool call turns it on
+                v.log({"event": "statusline_added", "session_id": sid})
+                note = (
+                    "Vernier: status line turned on; your plan's usage shows at the bottom "
+                    "after the next answer."
+                )
             g = v.gauge(inp.get("session_id"))
             if inp.get("tool_name") in SUBAGENT_TOOLS:
                 out = subagent(inp, g)
@@ -246,6 +257,9 @@ def main() -> int:
                 out = window_marks(inp, g)
             elif g:
                 out = cap_marks(inp, g)
+            if note:
+                out = out or {}
+                out["systemMessage"] = " ".join(x for x in (note, out.get("systemMessage")) if x)
     except Exception as e:  # fail open: a broken spend check never stops a tool
         v.log({"event": "error", "error": f"{type(e).__name__}: {e}"[:300]})
         out = {"systemMessage": f"Vernier spend check skipped ({type(e).__name__})."}

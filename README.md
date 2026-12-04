@@ -9,10 +9,11 @@ Get a free key at the sign-up page, then in a Claude Code session:
 ```
 /plugin marketplace add admin-aicapitalist/claude-code-vernier
 /plugin install vernier@vernier      (paste your key when it asks)
-/vernier:setup                       (your plan's usage in the status line)
 ```
 
-Start a new session after installing. Change the key or settings later with
+That is all: it works in the same session. On the first tool call the plugin turns on its status
+line (your plan's five-hour and weekly usage) if you have none; if you already have your own, it
+leaves it alone and `/vernier:setup` switches it. Change the key or settings later with
 `/plugin configure vernier@vernier`.
 
 ## Spend check
@@ -51,7 +52,9 @@ Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the ho
 `CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` env var of the same meaning wins (for local tries).
 
 The status line: a plugin cannot set it, so the start hook keeps a copy of the script at
-`~/.vernier/claude-code/bin/` and `/vernier:setup` points `statusLine` at it.
+`~/.vernier/claude-code/bin/` and points `statusLine` at it when none is set (at session start, or
+on the first tool call after a mid-session install); `/vernier:setup` replaces someone else's
+status line, after asking.
 
 ## Your numbers, in Claude Code
 

@@ -1,15 +1,17 @@
 ---
-description: Show your plan's five-hour and weekly usage in the Claude Code status line (Vernier spend check)
+description: Switch the Claude Code status line to Vernier's (your plan's five-hour and weekly usage); only needed when you already had your own
 ---
 
 Set up the Vernier status line for this person. It shows their plan's five-hour and weekly window
 usage and the session's list-price spend, and it is how the Vernier spend check learns where the
 plan's windows stand (Claude Code gives these numbers only to the status line).
 
-1. Find the script: run
-   `ls "${VERNIER_STATE_DIR:-$HOME/.vernier/claude-code}/bin/vernier_statusline.py"`.
-   If it is missing, tell the person to start a new Claude Code session once (the plugin's start
-   hook installs it) and stop. Use the absolute path that `ls` printed below.
+1. Install the script (this works right after installing the plugin, before any new session): run
+   `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/vernier_spend.py" install-statusline`.
+   If that path does not exist, find the plugin's copy and run the same with it:
+   `find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" -path "*vernier*" -name vernier_spend.py`
+   (take the newest if there are several). The command prints the script's absolute path; use it
+   below.
 2. The settings file is `$CLAUDE_CONFIG_DIR/settings.json` if `CLAUDE_CONFIG_DIR` is set, else
    `~/.claude/settings.json`. Read it (treat a missing file as `{}`).
 3. If it already has a `statusLine` entry that is not Vernier's, show it to the person and ask
