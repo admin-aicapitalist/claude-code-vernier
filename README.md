@@ -1,6 +1,6 @@
 # Vernier for Claude Code
 
-Private for now. The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API.
+The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API.
 
 ## Install (Claude Code)
 
@@ -60,8 +60,12 @@ prices and opens a fresh Claude Code session with the plugin and the status line
 your settings. The API stops when Claude Code exits.
 
 ```
-dev/try-local.sh                        # shadow
-VERNIER_MODE=enforce dev/try-local.sh   # asks
+dev/try-local.sh                        # asks (enforce)
+VERNIER_MODE=shadow dev/try-local.sh    # notes only
 ```
 
 Tests: `python3 -m unittest discover tests`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
