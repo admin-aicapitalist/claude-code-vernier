@@ -1,0 +1,210 @@
+"""Vernier's Claude Code hook: the spend check. Standard library only.
+
+SessionStart: says the check is on, and where the plan's windows stand.
+PreToolUse on Agent / Task: estimates the subagent (POST /v1/spend/estimate) and, on a fixed plan,
+turns it into a share of the five-hour window with the USD per % learned on this machine; asks
+before the window (with subagents just started) would pass VERNIER_LIMIT_ASK_AT. On pay per token,
+the same against VERNIER_SPEND_CAP_USD.
+PreToolUse on any tool: asks once when a window passes the mark (and again at 95%), with the pace.
+
+VERNIER_MODE=shadow (default) shows what it would ask as a note and never stops a tool;
+enforce asks. A broken check never stops a tool: the spend check fails open.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vernier_spend as v  # noqa: E402
+
+SUBAGENT_TOOLS = ("Agent", "Task")
+
+
+def ask_at() -> float:
+    return v.env_float("VERNIER_LIMIT_ASK_AT", 80)
+
+
+def enforce() -> bool:
+    return v.env("VERNIER_MODE", "shadow").lower() == "enforce"
+
+
+def say(msg: str, ask: bool) -> dict:
+    """An ask in enforce mode; a note to the person in shadow mode (or when nothing is asked)."""
+    if ask and enforce():
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": f"Vernier spend check: {msg}",
+            }
+        }
+    prefix = "Vernier spend check (shadow, would ask): " if ask else "Vernier spend check: "
+    return {"systemMessage": prefix + msg}
+
+
+def session_start(inp: dict) -> dict | None:
+    g = v.gauge(inp.get("session_id"))
+    mode = "enforce" if enforce() else "shadow"
+    cap = v.env("VERNIER_SPEND_CAP_USD")
+    parts = [f"on ({mode})"]
+    if g and g.get("windows"):
+        fh = g["windows"].get("five_hour")
+        if fh:
+            parts.append(f"five-hour window {fh['pct']:.0f}% (resets {v.when(fh['resets_at'])})")
+        sd = g["windows"].get("seven_day")
+        if sd:
+            parts.append(f"week {sd['pct']:.0f}%")
+        past = fh and fh["pct"] >= ask_at()
+        parts.append(f"{'already past' if past else 'asks before'} the {ask_at():.0f}% mark")
+    elif cap:
+        parts.append(f"spend cap USD {float(cap):.2f}")
+    else:
+        parts.append("window not seen yet (the status line reports it after the first answer)")
+    rate, n = v.usd_per_pct(v.samples())
+    if rate:
+        src = "set by hand" if n < 0 else f"learned from {n} session(s)"
+        parts.append(f"1% of the window ~ USD {rate:.2f} list price ({src})")
+    else:
+        parts.append("still learning what 1% of your window costs")
+    v.log({"event": "session_start", "session_id": inp.get("session_id")})
+    return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
+
+
+def window_marks(inp: dict, g: dict) -> dict | None:
+    """Ask once when a window passes the mark (and 95%); windows passed together, in one ask."""
+    sid = inp.get("session_id") or "unknown"
+    passed = []
+    for name, label in (("five_hour", "five-hour window"), ("seven_day", "weekly window")):
+        w = (g.get("windows") or {}).get(name)
+        if not w:
+            continue
+        marks = [m for m in sorted({ask_at(), 95.0}) if w["pct"] >= m]
+        new = [m for m in marks if v.first_time(f"{name}:{w['resets_at']}:{m:g}")]
+        if not new:
+            continue
+        text = f"the {label} is at {w['pct']:.0f}% (resets {v.when(w['resets_at'])})"
+        pace = v.pace_pct_per_min(v.samples(), sid) if name == "five_hour" else None
+        if pace and pace > 0:
+            text += (
+                f"; at this session's pace ({pace:.1f}% a minute) it runs out in about"
+                f" {(100 - w['pct']) / pace:.0f} minutes"
+            )
+        passed.append(text)
+        v.log({"event": "mark", "session_id": sid, "window": name, "pct": w["pct"]})
+    if not passed:
+        return None
+    msg = "; ".join(passed)
+    return say(msg[0].upper() + msg[1:] + ". Go on?", ask=True)
+
+
+def cap_marks(inp: dict, g: dict) -> dict | None:
+    cap = v.env_float("VERNIER_SPEND_CAP_USD", 0)
+    if not cap:
+        return None
+    sid = inp.get("session_id") or "unknown"
+    for mult in (1.0, 1.5, 2.0, 3.0):
+        if g["cost_usd"] >= cap * mult and v.first_time(f"cap:{sid}:{mult:g}"):
+            msg = f"this session has spent USD {g['cost_usd']:.2f}, over {'the' if mult == 1 else f'{mult:g}x the'} cap USD {cap:.2f}. Go on?"
+            v.log({"event": "cap", "session_id": sid, "usd": g["cost_usd"]})
+            return say(msg, ask=True)
+    return None
+
+
+def subagent(inp: dict, g: dict | None) -> dict | None:
+    sid = inp.get("session_id") or "unknown"
+    ti = inp.get("tool_input") or {}
+    session_model = (g or {}).get("model")
+    part = v.subagent_part(ti, session_model)
+    model = part["model"].split("/", 1)[1]
+    parts = [part]
+    cheaper = v.CHEAPER.get(model)
+    if cheaper:
+        parts.append({**v.subagent_part(ti, session_model, cheaper), "name": "cheaper"})
+    est = v.api_estimate(parts)
+    mine = est["parts"][0]
+    if not mine.get("priced"):
+        v.log({"event": "subagent", "session_id": sid, "unpriced": model})
+        return {"systemMessage": f"Vernier spend check: no price for {model}; not estimated."}
+    usd = mine["usd"]
+    alt = est["parts"][1] if cheaper and est["parts"][1].get("priced") else None
+    earlier = v.pending(sid, {"usd": usd["expected"], "name": part["name"]})
+    earlier_usd = sum(r["usd"] for r in earlier)
+    who = f"{part['name']} on {model}"
+    plan = (g or {}).get("plan") or "tokens"
+    windows = (g or {}).get("windows") or {}
+    event = {"event": "subagent", "session_id": sid, "model": model, "usd": usd, "plan": plan}
+
+    if plan == "fixed" and windows.get("five_hour"):
+        fh = windows["five_hour"]
+        rate, n = v.usd_per_pct(v.samples())
+        if not rate:
+            v.log({**event, "learning": True})
+            return say(
+                f"{who}: about USD {usd['expected']:.2f} list price ({usd['low']:.2f} to {usd['high']:.2f}). "
+                f"Still learning what 1% of your window costs, so no share of it yet.",
+                ask=False,
+            )
+        pr = v.pct_range(usd, rate)
+        before = fh["pct"] + earlier_usd / rate
+        after = before + pr["expected"]
+        left = max(100 - before, 0)
+        high = (
+            f"more than the {left:.0f}% left" if pr["high"] > left else f"{pr['high']:.0f}%"
+        )
+        msg = (
+            f"{who}: about {pr['expected']:.0f}% of your five-hour window "
+            f"({pr['low']:.0f}% to {high} on a long run; USD {usd['expected']:.2f} list price). "
+            f"The window is at {fh['pct']:.0f}%"
+            + (f", {earlier_usd / rate:.0f}% more from {len(earlier)} subagent(s) just started" if earlier else "")
+            + f"; after this about {after:.0f}% (resets {v.when(fh['resets_at'])})."
+        )
+        if alt:
+            msg += f" On {alt['model'].split('/', 1)[1]}: about {alt['usd']['expected'] / rate:.0f}%."
+        ask = after > ask_at()
+        v.log({**event, "pct_before": before, "pct_after": after, "asked": ask})
+        return say(msg + (" Run it?" if ask else ""), ask=ask)
+
+    cap = v.env_float("VERNIER_SPEND_CAP_USD", 0)
+    spent = (g or {}).get("cost_usd", 0.0) + earlier_usd
+    after = spent + usd["expected"]
+    msg = (
+        f"{who}: about USD {usd['expected']:.2f} ({usd['low']:.2f} to {usd['high']:.2f}); "
+        f"session so far USD {spent:.2f}, after this about USD {after:.2f}"
+        + (f" against your cap USD {cap:.2f}." if cap else ".")
+    )
+    if alt:
+        msg += f" On {alt['model'].split('/', 1)[1]}: about USD {alt['usd']['expected']:.2f}."
+    ask = bool(cap) and after > cap
+    v.log({**event, "usd_before": spent, "usd_after": after, "asked": ask})
+    return say(msg + (" Run it?" if ask else ""), ask=ask)
+
+
+def main() -> int:
+    try:
+        inp = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    out = None
+    try:
+        event = inp.get("hook_event_name")
+        if event == "SessionStart":
+            out = session_start(inp)
+        elif event == "PreToolUse":
+            g = v.gauge(inp.get("session_id"))
+            if inp.get("tool_name") in SUBAGENT_TOOLS:
+                out = subagent(inp, g)
+            elif g and g.get("windows"):
+                out = window_marks(inp, g)
+            elif g:
+                out = cap_marks(inp, g)
+    except Exception as e:  # fail open: a broken spend check never stops a tool
+        v.log({"event": "error", "error": f"{type(e).__name__}: {e}"[:300]})
+        out = {"systemMessage": f"Vernier spend check skipped ({type(e).__name__})."}
+    if out:
+        sys.stdout.write(json.dumps(out) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

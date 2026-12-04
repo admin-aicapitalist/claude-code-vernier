@@ -1,0 +1,234 @@
+"""The spend check's local side: what the status line saw, what it learned, and the decision.
+
+Standard library only. State lives in VERNIER_STATE_DIR (default ~/.vernier/claude-code):
+- gauge-<session>.json: the status line's last reading (plan window %, session list-price USD);
+- samples.jsonl: one line each time a window's % moves, used to learn USD per % of the window;
+- pending.json: subagents estimated in the last few minutes (a fan-out starts several at once);
+- asked.json: which marks were already asked, so each is asked once;
+- log.jsonl: every decision, to look back at how it felt.
+
+Fixed plans (Pro, Max, Team, ...) are shown as a share of the five-hour and seven-day windows;
+pay-per-token sessions in USD against VERNIER_SPEND_CAP_USD. The USD figures are list prices.
+"""
+
+import json
+import os
+import statistics
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+PENDING_S = 180  # a subagent estimate counts as "not in the gauge yet" for this long
+ALIASES = {  # Agent tool `model` aliases -> model ids (current Claude 5 family)
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "haiku": "claude-haiku-5-5",
+    "fable": "claude-fable-5-2",
+}
+CHEAPER = {"claude-opus-5-5": "claude-sonnet-5-5", "claude-fable-5-2": "claude-sonnet-5-5"}
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default)
+
+
+def env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ[name])
+    except (KeyError, ValueError):
+        return default
+
+
+def state_dir() -> Path:
+    d = Path(env("VERNIER_STATE_DIR") or Path.home() / ".vernier" / "claude-code")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def read_json(p: Path, default):
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(p: Path, data) -> None:
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(p)
+
+
+def log(event: dict) -> None:
+    with open(state_dir() / "log.jsonl", "a") as f:
+        f.write(json.dumps({"ts": round(time.time(), 1), **event}) + "\n")
+
+
+def model_id(raw: str | None) -> str:
+    s = (raw or "").split("[", 1)[0].strip()
+    return ALIASES.get(s, s)
+
+
+# ---------- the gauge (written by the status line) ----------
+def save_gauge(data: dict, now: float | None = None) -> dict:
+    """Keep what the status line got; add a sample when a window's % moved."""
+    now = now or time.time()
+    rl = data.get("rate_limits") or {}
+    g = {
+        "ts": now,
+        "session_id": data.get("session_id"),
+        "model": model_id((data.get("model") or {}).get("id")),
+        "cost_usd": float((data.get("cost") or {}).get("total_cost_usd") or 0),
+        "windows": {
+            k: {"pct": float(w["used_percentage"]), "resets_at": w.get("resets_at")}
+            for k, w in rl.items()
+            if k in ("five_hour", "seven_day") and isinstance(w, dict) and "used_percentage" in w
+        },
+    }
+    g["plan"] = "fixed" if g["windows"] else "tokens"
+    d = state_dir()
+    sid = g["session_id"] or "unknown"
+    old = read_json(d / f"gauge-{sid}.json", {})
+    write_json(d / f"gauge-{sid}.json", g)
+    write_json(d / "gauge-last.json", g)
+    fh = g["windows"].get("five_hour")
+    ofh = (old.get("windows") or {}).get("five_hour")
+    if fh and (not ofh or ofh["pct"] != fh["pct"] or old.get("cost_usd") != g["cost_usd"]):
+        with open(d / "samples.jsonl", "a") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "ts": now,
+                        "session_id": sid,
+                        "resets_at": fh["resets_at"],
+                        "pct": fh["pct"],
+                        "cost_usd": g["cost_usd"],
+                    }
+                )
+                + "\n"
+            )
+    return g
+
+
+def gauge(session_id: str | None) -> dict | None:
+    d = state_dir()
+    g = read_json(d / f"gauge-{session_id or 'unknown'}.json", None)
+    if g is None:  # a new session: the account's window is shared, the last reading still says it
+        g = read_json(d / "gauge-last.json", None)
+        if g:
+            g = {**g, "cost_usd": 0.0, "session_id": session_id, "borrowed": True}
+    return g
+
+
+def samples() -> list[dict]:
+    out = []
+    try:
+        with open(state_dir() / "samples.jsonl") as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def usd_per_pct(rows: list[dict], min_pct: float = 2.0) -> tuple[float | None, int]:
+    """List-price USD that moved the five-hour window by one percent, from this machine's sessions:
+    per session and window, the first and last sample; the median over those that moved at least
+    `min_pct`. Other sessions running at the same time move the window too, so this leans low
+    (projections lean high). VERNIER_USD_PER_PCT overrides it."""
+    forced = env_float("VERNIER_USD_PER_PCT", 0)
+    if forced > 0:
+        return forced, -1
+    seg: dict[tuple, list[dict]] = {}
+    for r in rows:
+        seg.setdefault((r["session_id"], r["resets_at"]), []).append(r)
+    rates = []
+    for rs in seg.values():
+        rs.sort(key=lambda r: r["ts"])
+        dp = rs[-1]["pct"] - rs[0]["pct"]
+        dc = rs[-1]["cost_usd"] - rs[0]["cost_usd"]
+        if dp >= min_pct and dc > 0:
+            rates.append(dc / dp)
+    return (statistics.median(rates) if rates else None), len(rates)
+
+
+def pace_pct_per_min(rows: list[dict], session_id: str, window_s: float = 900) -> float | None:
+    now = time.time()
+    rs = sorted(
+        (r for r in rows if r["session_id"] == session_id and now - r["ts"] <= window_s),
+        key=lambda r: r["ts"],
+    )
+    if len(rs) < 2 or rs[-1]["resets_at"] != rs[0]["resets_at"]:
+        return None
+    dt = (rs[-1]["ts"] - rs[0]["ts"]) / 60
+    return (rs[-1]["pct"] - rs[0]["pct"]) / dt if dt >= 1 else None
+
+
+# ---------- the API ----------
+def api_estimate(parts: list[dict], cap_usd: float | None = None) -> dict:
+    base = env("VERNIER_API_URL")
+    if not base:
+        raise RuntimeError("VERNIER_API_URL is not set")
+    url = base.rstrip("/") + "/v1/spend/estimate"
+    body = {"parts": parts}
+    if cap_usd is not None:
+        body["cap_usd"] = cap_usd
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "X-API-Key": env("VERNIER_API_KEY")},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=env_float("VERNIER_API_TIMEOUT_S", 6)) as r:
+        return json.loads(r.read())
+
+
+def subagent_part(tool_input: dict, session_model: str | None, model: str | None = None) -> dict:
+    m = model or model_id(tool_input.get("model")) or session_model or "claude-sonnet-5-5"
+    prompt = str(tool_input.get("prompt") or "")
+    return {
+        "name": str(tool_input.get("subagent_type") or tool_input.get("description") or "subagent")[
+            :100
+        ],
+        "model": f"anthropic/{m}",
+        "steps": int(env_float("VERNIER_SUBAGENT_STEPS", 25)),
+        "max_steps": int(env_float("VERNIER_SUBAGENT_MAX_STEPS", 100)),
+        "prompt_tokens": int(env_float("VERNIER_SUBAGENT_BASE_TOKENS", 12000)) + len(prompt) // 4,
+        "output_tokens_per_step": int(env_float("VERNIER_SUBAGENT_OUTPUT_TOKENS", 600)),
+    }
+
+
+# ---------- pending and asked ----------
+def pending(session_id: str, add: dict | None = None) -> list[dict]:
+    """This session's subagents estimated in the last PENDING_S seconds (before `add` is added)."""
+    p = state_dir() / "pending.json"
+    now = time.time()
+    rows = [r for r in read_json(p, []) if now - r["ts"] <= PENDING_S]
+    mine = [r for r in rows if r["session_id"] == session_id]
+    if add:
+        rows.append({"ts": now, "session_id": session_id, **add})
+    write_json(p, rows)
+    return mine
+
+
+def first_time(key: str) -> bool:
+    p = state_dir() / "asked.json"
+    asked = read_json(p, {})
+    if key in asked:
+        return False
+    asked[key] = time.time()
+    write_json(p, asked)
+    return True
+
+
+def when(epoch) -> str:
+    if not epoch:
+        return "unknown"
+    return time.strftime("%H:%M", time.localtime(float(epoch)))
+
+
+def pct_range(usd: dict, rate: float) -> dict:
+    return {k: v / rate for k, v in usd.items()}

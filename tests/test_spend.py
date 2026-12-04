@@ -1,0 +1,124 @@
+"""The spend check's local side, with the API faked. Run: python3 -m unittest discover tests"""
+
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "hooks"))
+import vernier_hook as hook  # noqa: E402
+import vernier_spend as v  # noqa: E402
+
+
+def status(session, pct, cost, resets=2_000_000_000, model="claude-opus-5-5"):
+    return {
+        "session_id": session,
+        "model": {"id": model, "display_name": "Opus"},
+        "cost": {"total_cost_usd": cost},
+        "rate_limits": {"five_hour": {"used_percentage": pct, "resets_at": resets}},
+    }
+
+
+def fake_estimate(parts, cap_usd=None):
+    out = []
+    for p in parts:
+        k = 0.2 if "sonnet" in p["model"] else 1.0
+        out.append({"model": p["model"], "priced": True, "usd": {"low": 1 * k, "expected": 2 * k, "high": 8 * k}})
+    return {"parts": out}
+
+
+class SpendTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"VERNIER_STATE_DIR": self.tmp.name}, clear=False)
+        self.env.start()
+        for k in ("VERNIER_MODE", "VERNIER_USD_PER_PCT", "VERNIER_SPEND_CAP_USD", "VERNIER_LIMIT_ASK_AT"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def run_hook(self, inp):
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(inp))), mock.patch.object(sys, "stdout", out):
+            hook.main()
+        return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def agent(self, session="s1", **ti):
+        return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Agent",
+                "tool_input": {"subagent_type": "Explore", "prompt": "look around", **ti}}
+
+    def test_learns_usd_per_percent_from_the_status_line(self):
+        v.save_gauge(status("s1", 10, 1.0), now=time.time() - 60)
+        v.save_gauge(status("s1", 14, 3.0))
+        rate, n = v.usd_per_pct(v.samples())
+        self.assertEqual((rate, n), (0.5, 1))
+
+    def test_still_learning_gives_usd_only(self):
+        v.save_gauge(status("s1", 10, 1.0))
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent())
+        self.assertIn("Still learning", out["systemMessage"])
+
+    def test_fan_out_asks_when_the_window_would_pass_the_mark(self):
+        os.environ.update(VERNIER_MODE="enforce", VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 50, 1.0))
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            first = self.run_hook(self.agent())  # 50 + 20 = 70: under 80
+            second = self.run_hook(self.agent())  # 50 + 20 pending + 20 = 90: ask
+        self.assertIn("systemMessage", first)
+        d = second["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "ask")
+        self.assertIn("about 20% of your five-hour window", d["permissionDecisionReason"])
+        self.assertIn("On claude-sonnet-5-5: about 4%", d["permissionDecisionReason"])
+
+    def test_shadow_mode_never_asks(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent())
+        self.assertNotIn("hookSpecificOutput", out)
+        self.assertIn("would ask", out["systemMessage"])
+
+    def test_window_mark_asked_once(self):
+        os.environ.update(VERNIER_MODE="enforce")
+        v.save_gauge(status("s1", 81, 1.0))
+        bash = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash", "tool_input": {}}
+        self.assertEqual(self.run_hook(bash)["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertIsNone(self.run_hook(bash))
+
+    def test_windows_past_the_mark_together_are_one_ask(self):
+        os.environ.update(VERNIER_MODE="enforce")
+        st = status("s1", 81, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 85, "resets_at": 2_000_100_000}
+        v.save_gauge(st)
+        bash = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash", "tool_input": {}}
+        reason = self.run_hook(bash)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("five-hour window is at 81%", reason)
+        self.assertIn("weekly window is at 85%", reason)
+        self.assertIsNone(self.run_hook(bash))
+
+    def test_pay_per_token_cap(self):
+        os.environ.update(VERNIER_MODE="enforce", VERNIER_SPEND_CAP_USD="3")
+        v.save_gauge({"session_id": "s2", "model": {"id": "claude-opus-5-5"}, "cost": {"total_cost_usd": 2.0}})
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent(session="s2"))
+        self.assertIn("against your cap USD 3.00", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_a_broken_api_never_stops_a_tool(self):
+        os.environ.update(VERNIER_MODE="enforce")
+        v.save_gauge(status("s1", 10, 1.0))
+        with mock.patch.object(v, "api_estimate", side_effect=OSError("down")):
+            out = self.run_hook(self.agent())
+        self.assertEqual(out, {"systemMessage": "Vernier spend check skipped (OSError)."})
+
+
+if __name__ == "__main__":
+    unittest.main()
