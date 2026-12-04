@@ -101,9 +101,34 @@ class SpendTest(unittest.TestCase):
         v.save_gauge(st)
         bash = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash", "tool_input": {}}
         reason = self.run_hook(bash)["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertIn("five-hour window is at 81%", reason)
-        self.assertIn("weekly window is at 85%", reason)
+        self.assertIn("Five-hour window at 81%, 19% left", reason)
+        self.assertIn("Weekly window at 85%", reason)
         self.assertIsNone(self.run_hook(bash))
+
+    def test_the_mark_says_whether_the_running_subagents_will_finish(self):
+        # Andriy's run, Dec 4: three Opus Explore subagents started at 78% (USD 0.28 spent), each
+        # estimated USD 1.38 (up to 14.67); the window passed 80% at USD 1.35
+        os.environ.update(VERNIER_MODE="enforce", VERNIER_USD_PER_PCT="0.36")
+        v.save_gauge(status("s1", 78, 0.28))
+        est = lambda parts, cap_usd=None: {"parts": [
+            {"model": p["model"], "priced": True, "usd": {"low": 0.47, "expected": 1.38, "high": 14.67}}
+            for p in parts]}
+        with mock.patch.object(v, "api_estimate", est):
+            for _ in range(3):
+                self.run_hook(self.agent())
+        v.save_gauge(status("s1", 81, 1.35, resets=int(time.time()) + 32 * 60))
+        bash = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "WebFetch", "tool_input": {}}
+        reason = self.run_hook(bash)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("19% left (resets", reason)
+        self.assertIn("in 32 min", reason)
+        self.assertIn("3 subagent(s), estimated USD 4.14, USD 1.07 spent so far, about 9% of the window to go", reason)
+        self.assertIn("Should finish; a long run", reason)
+
+    def test_a_stopped_subagent_is_no_longer_running(self):
+        v.start_work("s1", "Explore", {"expected": 1, "high": 2}, 0.0)
+        v.start_work("s1", "Explore", {"expected": 1, "high": 2}, 0.0)
+        v.stop_work("s1", "Explore")
+        self.assertEqual(v.in_flight("s1", 0.5)["n"], 1)
 
     def test_pay_per_token_cap(self):
         os.environ.update(VERNIER_MODE="enforce", VERNIER_SPEND_CAP_USD="3")

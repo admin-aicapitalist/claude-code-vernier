@@ -71,31 +71,61 @@ def session_start(inp: dict) -> dict | None:
     return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
 
 
+def finish_line(w: dict, g: dict, sid: str) -> str:
+    """Will what is running finish before the five-hour window runs out?"""
+    left = max(100 - w["pct"], 0)
+    mins = v.minutes_to(w["resets_at"])
+    reset = f"resets {v.when(w['resets_at'])}" + (f", in {mins:.0f} min" if mins and mins > 0 else "")
+    head = f"Five-hour window at {w['pct']:.0f}%, {left:.0f}% left ({reset})."
+    work = v.in_flight(sid, g.get("cost_usd", 0.0))
+    rate, _ = v.usd_per_pct(v.samples())
+    pace = v.pace_pct_per_min(v.samples(), sid)
+    tail = ""
+    if pace and pace > 0:
+        out_in = left / pace
+        tail = f" At the current pace the limit comes in about {out_in:.0f} min"
+        if mins and mins > out_in:
+            tail += f", {mins - out_in:.0f} min before the reset."
+        else:
+            tail += ", after the reset."
+    if not work:
+        return head + " Nothing running in the background." + tail
+    run = (
+        f" Running: {work['n']} subagent(s), estimated USD {work['expected']:.2f}, "
+        f"USD {work['spent']:.2f} spent so far"
+    )
+    if not rate:
+        return head + run + "; still learning what 1% costs, so no answer on finishing yet." + tail
+    need, need_high = work["left_expected"] / rate, work["left_high"] / rate
+    run += f", about {need:.0f}% of the window to go"
+    if need_high <= left:
+        verdict = "Should finish, even on a long run."
+    elif need <= left:
+        verdict = f"Should finish; a long run (up to {need_high:.0f}%) would not."
+    else:
+        verdict = "Not likely to finish before the limit: switch to a cheaper model (/model sonnet) or stop a subagent."
+    return head + run + ". " + verdict + tail
+
+
 def window_marks(inp: dict, g: dict) -> dict | None:
     """Ask once when a window passes the mark (and 95%); windows passed together, in one ask."""
     sid = inp.get("session_id") or "unknown"
-    passed = []
-    for name, label in (("five_hour", "five-hour window"), ("seven_day", "weekly window")):
+    lines = []
+    for name in ("five_hour", "seven_day"):
         w = (g.get("windows") or {}).get(name)
         if not w:
             continue
         marks = [m for m in sorted({ask_at(), 95.0}) if w["pct"] >= m]
-        new = [m for m in marks if v.first_time(f"{name}:{w['resets_at']}:{m:g}")]
-        if not new:
+        if not [m for m in marks if v.first_time(f"{name}:{w['resets_at']}:{m:g}")]:
             continue
-        text = f"the {label} is at {w['pct']:.0f}% (resets {v.when(w['resets_at'])})"
-        pace = v.pace_pct_per_min(v.samples(), sid) if name == "five_hour" else None
-        if pace and pace > 0:
-            text += (
-                f"; at this session's pace ({pace:.1f}% a minute) it runs out in about"
-                f" {(100 - w['pct']) / pace:.0f} minutes"
-            )
-        passed.append(text)
+        if name == "five_hour":
+            lines.append(finish_line(w, g, sid))
+        else:
+            lines.append(f"Weekly window at {w['pct']:.0f}% (resets {v.when(w['resets_at'])}).")
         v.log({"event": "mark", "session_id": sid, "window": name, "pct": w["pct"]})
-    if not passed:
+    if not lines:
         return None
-    msg = "; ".join(passed)
-    return say(msg[0].upper() + msg[1:] + ". Go on?", ask=True)
+    return say(" ".join(lines) + " Go on?", ask=True)
 
 
 def cap_marks(inp: dict, g: dict) -> dict | None:
@@ -129,6 +159,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     usd = mine["usd"]
     alt = est["parts"][1] if cheaper and est["parts"][1].get("priced") else None
     earlier = v.pending(sid, {"usd": usd["expected"], "name": part["name"]})
+    v.start_work(sid, part["name"], usd, (g or {}).get("cost_usd", 0.0))
     earlier_usd = sum(r["usd"] for r in earlier)
     who = f"{part['name']} on {model}"
     plan = (g or {}).get("plan") or "tokens"
@@ -190,6 +221,8 @@ def main() -> int:
         event = inp.get("hook_event_name")
         if event == "SessionStart":
             out = session_start(inp)
+        elif event == "SubagentStop":
+            v.stop_work(inp.get("session_id") or "unknown", inp.get("agent_type"))
         elif event == "PreToolUse":
             g = v.gauge(inp.get("session_id"))
             if inp.get("tool_name") in SUBAGENT_TOOLS:

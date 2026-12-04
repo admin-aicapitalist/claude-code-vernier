@@ -201,6 +201,69 @@ def subagent_part(tool_input: dict, session_model: str | None, model: str | None
     }
 
 
+# ---------- work in flight ----------
+WORK_S = 4 * 3600  # a subagent not seen to stop is dropped after this long
+
+
+def start_work(session_id: str, name: str, usd: dict, cost_now: float) -> None:
+    p = state_dir() / "work.json"
+    now = time.time()
+    rows = [r for r in read_json(p, []) if now - r["ts"] <= WORK_S]
+    rows.append(
+        {
+            "ts": now,
+            "session_id": session_id,
+            "name": name,
+            "expected": usd["expected"],
+            "high": usd["high"],
+            "cost_at_start": cost_now,
+            "done": False,
+        }
+    )
+    write_json(p, rows)
+
+
+def stop_work(session_id: str, name: str | None) -> None:
+    """A subagent stopped: mark the oldest open one of its kind (or any) done."""
+    p = state_dir() / "work.json"
+    rows = read_json(p, [])
+    open_ = [r for r in rows if r["session_id"] == session_id and not r["done"]]
+    match = [r for r in open_ if r["name"] == name] or open_
+    if match:
+        match[0]["done"] = True
+        write_json(p, rows)
+
+
+def in_flight(session_id: str, cost_now: float) -> dict | None:
+    """The subagents still running: their estimate, what the session spent since the first one
+    started, and what is left of the estimate (never below zero)."""
+    rows = [
+        r
+        for r in read_json(state_dir() / "work.json", [])
+        if r["session_id"] == session_id and not r["done"] and time.time() - r["ts"] <= WORK_S
+    ]
+    if not rows:
+        return None
+    spent = max(cost_now - min(r["cost_at_start"] for r in rows), 0.0)
+    exp = sum(r["expected"] for r in rows)
+    high = sum(r["high"] for r in rows)
+    return {
+        "n": len(rows),
+        "expected": exp,
+        "high": high,
+        "spent": spent,
+        "left_expected": max(exp - spent, 0.0),
+        "left_high": max(high - spent, 0.0),
+    }
+
+
+def minutes_to(epoch) -> float | None:
+    try:
+        return (float(epoch) - time.time()) / 60
+    except (TypeError, ValueError):
+        return None
+
+
 # ---------- pending and asked ----------
 def pending(session_id: str, add: dict | None = None) -> list[dict]:
     """This session's subagents estimated in the last PENDING_S seconds (before `add` is added)."""

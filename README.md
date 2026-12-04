@@ -10,7 +10,10 @@ Before a subagent starts, what it will use:
   `VERNIER_LIMIT_ASK_AT` (default 80%), counting subagents started just before it (a fan-out);
 - **on pay per token**: USD against `VERNIER_SPEND_CAP_USD`.
 
-During a session it asks once when a window passes the mark, and again at 95%.
+During a session it asks once when a window passes the mark, and again at 95%, and says whether
+what is running will finish: the running subagents' estimate, what was spent since they started,
+the share of the window still to go against what is left, the reset time and the current pace
+(a stopped subagent is seen by the SubagentStop hook).
 
 How it knows: the status line script saves the plan's window percentages and the session's
 list-price USD (Claude Code gives them to the status line, not to hooks); the subagent's USD comes
