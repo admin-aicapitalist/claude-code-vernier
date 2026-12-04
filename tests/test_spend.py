@@ -173,5 +173,23 @@ class TranscriptModelTest(unittest.TestCase):
         self.assertIsNone(v.transcript_model(None))
         self.assertIsNone(v.transcript_model("/no/such/file"))
 
+
+class StatuslineTest(unittest.TestCase):
+    def test_turned_on_when_none_left_alone_when_someone_elses(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {"CLAUDE_CONFIG_DIR": d + "/cc", "VERNIER_STATE_DIR": d + "/st"}
+            with mock.patch.dict(os.environ, env):
+                Path(d, "cc").mkdir()
+                Path(d, "cc", "settings.json").write_text('{"model": "opus"}')
+                self.assertEqual(v.ensure_statusline(), "added")
+                s = json.loads(Path(d, "cc", "settings.json").read_text())
+                self.assertEqual(s["model"], "opus")
+                self.assertIn("vernier_statusline.py", s["statusLine"]["command"])
+                self.assertEqual(v.ensure_statusline(), "ours")
+                Path(d, "cc", "settings.json").write_text('{"statusLine": {"command": "mine"}}')
+                self.assertEqual(v.ensure_statusline(), "other")
+                s = json.loads(Path(d, "cc", "settings.json").read_text())
+                self.assertEqual(s["statusLine"]["command"], "mine")
+
 if __name__ == "__main__":
     unittest.main()

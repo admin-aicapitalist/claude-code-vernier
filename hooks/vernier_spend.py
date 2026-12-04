@@ -103,6 +103,31 @@ def statusline_set() -> bool:
     return bool(settings.get("statusLine"))
 
 
+def ensure_statusline() -> str:
+    """Turn on Vernier's status line when the person has none (Andriy, Dec 4: no setup step).
+    "added" (just now), "ours" (already Vernier's: its script refreshed), "other" (someone else's,
+    left alone; /vernier:setup asks before replacing it), or "error" (settings not readable)."""
+    path = settings_path()
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError):
+        return "error"
+    if not isinstance(settings, dict):
+        return "error"
+    current = settings.get("statusLine")
+    if current and "vernier_statusline" not in json.dumps(current):
+        return "other"
+    script = install_statusline()
+    if current:
+        return "ours"
+    settings["statusLine"] = {"type": "command", "command": f'python3 "{script}"'}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".vernier-tmp")
+    tmp.write_text(json.dumps(settings, indent=2) + "\n")
+    os.replace(tmp, path)
+    return "added"
+
+
 def log(event: dict) -> None:
     with open(state_dir() / "log.jsonl", "a") as f:
         f.write(json.dumps({"ts": round(time.time(), 1), **event}) + "\n")
@@ -355,3 +380,10 @@ def when(epoch) -> str:
 
 def pct_range(usd: dict, rate: float) -> dict:
     return {k: v / rate for k, v in usd.items()}
+
+
+if __name__ == "__main__":  # `python3 vernier_spend.py install-statusline`, from /vernier:setup
+    import sys
+
+    if sys.argv[1:] == ["install-statusline"]:
+        print(install_statusline())
