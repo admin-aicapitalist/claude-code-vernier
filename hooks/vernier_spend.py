@@ -13,6 +13,7 @@ pay-per-token sessions in USD against VERNIER_SPEND_CAP_USD. The USD figures are
 
 import json
 import os
+import re
 import statistics
 import time
 import urllib.error
@@ -227,6 +228,22 @@ def api_estimate(parts: list[dict], cap_usd: float | None = None) -> dict:
     )
     with urllib.request.urlopen(req, timeout=env_float("VERNIER_API_TIMEOUT_S", 6)) as r:
         return json.loads(r.read())
+
+
+def transcript_model(path: str | None) -> str | None:
+    """The session's model from the end of its transcript (the last assistant message), for when
+    the status line has not reported it yet. None when unknown."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(f.tell() - 65536, 0))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    found = re.findall(r'"model":"(claude-[A-Za-z0-9.\-]+)"', tail)
+    return model_id(found[-1]) if found else None
 
 
 def subagent_part(tool_input: dict, session_model: str | None, model: str | None = None) -> dict:

@@ -151,7 +151,7 @@ def cap_marks(inp: dict, g: dict) -> dict | None:
 def subagent(inp: dict, g: dict | None) -> dict | None:
     sid = inp.get("session_id") or "unknown"
     ti = inp.get("tool_input") or {}
-    session_model = (g or {}).get("model")
+    session_model = (g or {}).get("model") or v.transcript_model(inp.get("transcript_path"))
     part = v.subagent_part(ti, session_model)
     model = part["model"].split("/", 1)[1]
     parts = [part]

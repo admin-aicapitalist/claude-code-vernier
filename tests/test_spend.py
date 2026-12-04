@@ -156,5 +156,22 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(out, {"systemMessage": "Vernier spend check skipped (OSError)."})
 
 
+
+class TranscriptModelTest(unittest.TestCase):
+    def test_the_session_model_from_the_transcript_when_no_gauge(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d) / "t.jsonl"
+            lines = [
+                {"type": "assistant", "message": {"model": "claude-sonnet-5-5"}},
+                {"type": "user", "message": {"content": "x"}},
+                {"type": "assistant", "message": {"model": "claude-opus-5-5"}},
+            ]
+            t.write_text("\n".join(json.dumps(x, separators=(",", ":")) for x in lines))
+            self.assertEqual(v.transcript_model(str(t)), "claude-opus-5-5")
+            part = v.subagent_part({"prompt": "p"}, v.transcript_model(str(t)))
+            self.assertEqual(part["model"], "anthropic/claude-opus-5-5")
+        self.assertIsNone(v.transcript_model(None))
+        self.assertIsNone(v.transcript_model("/no/such/file"))
+
 if __name__ == "__main__":
     unittest.main()
