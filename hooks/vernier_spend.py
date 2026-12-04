@@ -29,14 +29,28 @@ ALIASES = {  # Agent tool `model` aliases -> model ids (current Claude 5 family)
 CHEAPER = {"claude-opus-5-5": "claude-sonnet-5-5", "claude-fable-5-2": "claude-sonnet-5-5"}
 
 
+# settings set at install (/plugin configure) reach hooks as CLAUDE_PLUGIN_OPTION_<KEY>
+OPTIONS = {
+    "VERNIER_API_KEY": "API_KEY",
+    "VERNIER_API_URL": "API_URL",
+    "VERNIER_MODE": "MODE",
+    "VERNIER_LIMIT_ASK_AT": "ASK_AT",
+}
+DEFAULTS = {"VERNIER_API_URL": "https://vernier-api-4sut5e5a6q-ez.a.run.app", "VERNIER_MODE": "enforce"}
+
+
 def env(name: str, default: str = "") -> str:
-    return os.environ.get(name, default)
+    """A VERNIER_* env var, else the plugin's installed setting, else the default."""
+    v = os.environ.get(name)
+    if not v and name in OPTIONS:
+        v = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{OPTIONS[name]}")
+    return v or DEFAULTS.get(name, default)
 
 
 def env_float(name: str, default: float) -> float:
     try:
-        return float(os.environ[name])
-    except (KeyError, ValueError):
+        return float(env(name))
+    except ValueError:
         return default
 
 
@@ -57,6 +71,35 @@ def write_json(p: Path, data) -> None:
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data))
     tmp.replace(p)
+
+
+HERE = Path(__file__).resolve().parent
+
+
+def install_statusline() -> Path:
+    """Copy the status line script and this module to the state folder: a path that stays the same
+    when the plugin updates (the plugin's own folder changes with each version)."""
+    import shutil
+
+    dest = state_dir() / "bin"
+    dest.mkdir(exist_ok=True)
+    src = HERE.parent / "statusline" / "vernier_statusline.py"
+    for f in (src, HERE / "vernier_spend.py"):
+        shutil.copyfile(f, dest / f.name)
+    return dest / src.name
+
+
+def settings_path() -> Path:
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    return Path(base) / "settings.json"
+
+
+def statusline_set() -> bool:
+    try:
+        settings = json.loads(settings_path().read_text())
+    except (OSError, ValueError):
+        return False
+    return bool(settings.get("statusLine"))
 
 
 def log(event: dict) -> None:

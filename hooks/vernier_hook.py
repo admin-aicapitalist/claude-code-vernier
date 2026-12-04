@@ -13,6 +13,7 @@ enforce asks. A broken check never stops a tool: the spend check fails open.
 
 import json
 import sys
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,7 +27,8 @@ def ask_at() -> float:
 
 
 def enforce() -> bool:
-    return v.env("VERNIER_MODE", "shadow").lower() == "enforce"
+    """Enforce is the default (Andriy, Dec 4); VERNIER_MODE or the installed `mode` may say shadow."""
+    return v.env("VERNIER_MODE").lower() != "shadow"
 
 
 def say(msg: str, ask: bool) -> dict:
@@ -67,6 +69,11 @@ def session_start(inp: dict) -> dict | None:
         parts.append(f"1% of the window ~ USD {rate:.2f} list price ({src})")
     else:
         parts.append("still learning what 1% of your window costs")
+    line = v.install_statusline()
+    if not v.statusline_set():
+        parts.append(f"run /vernier:setup to see your plan's usage in the status line")
+    if not v.env("VERNIER_API_KEY"):
+        parts.append("no API key yet: run /plugin configure vernier@vernier")
     v.log({"event": "session_start", "session_id": inp.get("session_id")})
     return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
 
@@ -151,7 +158,17 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     cheaper = v.CHEAPER.get(model)
     if cheaper:
         parts.append({**v.subagent_part(ti, session_model, cheaper), "name": "cheaper"})
-    est = v.api_estimate(parts)
+    try:
+        est = v.api_estimate(parts)
+    except urllib.error.HTTPError as e:
+        why = {
+            401: "the API key was not accepted: run /plugin configure vernier@vernier",
+            429: "a plan or rate limit was reached: see your account at "
+            + v.env("VERNIER_API_URL").rstrip("/")
+            + "/dashboard",
+        }.get(e.code, f"the API answered {e.code}")
+        v.log({"event": "api_error", "session_id": sid, "status": e.code})
+        return {"systemMessage": f"Vernier spend check skipped: {why}."}
     mine = est["parts"][0]
     if not mine.get("priced"):
         v.log({"event": "subagent", "session_id": sid, "unpriced": model})

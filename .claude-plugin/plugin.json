@@ -1,7 +1,38 @@
 {
   "name": "vernier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Vernier checks for Claude Code. Spend check: before a subagent starts, what it will use of your plan's five-hour window (or of your spend cap), asked before it runs you out.",
-  "author": {"name": "Vernier"},
-  "homepage": "https://github.com/admin-aicapitalist/claude-code-vernier"
+  "author": {
+    "name": "Vernier"
+  },
+  "homepage": "https://github.com/admin-aicapitalist/claude-code-vernier",
+  "userConfig": {
+    "api_key": {
+      "type": "string",
+      "title": "Vernier API key",
+      "description": "Your key from the sign-up page (starts with vk_).",
+      "sensitive": true,
+      "required": true
+    },
+    "api_url": {
+      "type": "string",
+      "title": "Vernier API address",
+      "description": "Leave as it is unless told otherwise.",
+      "default": "https://vernier-api-4sut5e5a6q-ez.a.run.app"
+    },
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "enforce: asks before a subagent would run you past the mark. shadow: only notes.",
+      "default": "enforce"
+    },
+    "ask_at": {
+      "type": "number",
+      "title": "Ask at (% of the five-hour window)",
+      "description": "Asks before a subagent would take the window past this.",
+      "default": 80,
+      "min": 1,
+      "max": 100
+    }
+  }
 }

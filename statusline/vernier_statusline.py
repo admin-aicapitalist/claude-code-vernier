@@ -1,14 +1,17 @@
 """Vernier's status line: saves the plan windows and the session's list-price spend for the spend
 check (hooks get neither), and prints them. Claude Code runs it after each answer.
 
-    "statusLine": {"type": "command", "command": "python3 <plugin>/statusline/vernier_statusline.py"}
+    "statusLine": {"type": "command", "command": "python3 ~/.vernier/claude-code/bin/vernier_statusline.py"}
+
+(`/vernier:setup` adds it; the SessionStart hook keeps that copy current.)
 """
 
 import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
+_here = Path(__file__).resolve().parent
+sys.path[:0] = [str(_here), str(_here.parent / "hooks")]  # the stable copy, or the plugin folder
 import vernier_spend as v  # noqa: E402
 
 

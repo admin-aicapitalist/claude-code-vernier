@@ -80,7 +80,7 @@ class SpendTest(unittest.TestCase):
         self.assertIn("On claude-sonnet-5-5: about 4%", d["permissionDecisionReason"])
 
     def test_shadow_mode_never_asks(self):
-        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        os.environ.update(VERNIER_MODE="shadow", VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))
         with mock.patch.object(v, "api_estimate", fake_estimate):
             out = self.run_hook(self.agent())
@@ -136,6 +136,17 @@ class SpendTest(unittest.TestCase):
         with mock.patch.object(v, "api_estimate", fake_estimate):
             out = self.run_hook(self.agent(session="s2"))
         self.assertIn("against your cap USD 3.00", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_installed_settings_are_read_and_enforce_is_the_default(self):
+        os.environ.update(CLAUDE_PLUGIN_OPTION_API_KEY="vk_x", CLAUDE_PLUGIN_OPTION_ASK_AT="70")
+        try:
+            self.assertEqual(v.env("VERNIER_API_KEY"), "vk_x")
+            self.assertEqual(v.env_float("VERNIER_LIMIT_ASK_AT", 80), 70)
+            self.assertTrue(hook.enforce())
+            self.assertTrue(v.env("VERNIER_API_URL").startswith("https://"))
+        finally:
+            for k in ("CLAUDE_PLUGIN_OPTION_API_KEY", "CLAUDE_PLUGIN_OPTION_ASK_AT"):
+                os.environ.pop(k, None)
 
     def test_a_broken_api_never_stops_a_tool(self):
         os.environ.update(VERNIER_MODE="enforce")

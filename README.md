@@ -2,6 +2,19 @@
 
 Private for now. The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API.
 
+## Install (Claude Code)
+
+Get a free key at the sign-up page, then in a Claude Code session:
+
+```
+/plugin marketplace add admin-aicapitalist/claude-code-vernier
+/plugin install vernier@vernier      (paste your key when it asks)
+/vernier:setup                       (your plan's usage in the status line)
+```
+
+Start a new session after installing. Change the key or settings later with
+`/plugin configure vernier@vernier`.
+
 ## Spend check
 
 Before a subagent starts, what it will use:
@@ -21,24 +34,24 @@ from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this 
 the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
 learned, it shows USD only.
 
-Shadow mode is the default: it shows what it would ask as a note and never stops a tool. A broken
-check never stops a tool.
+Enforce is the default (Andriy, Dec 4): it asks. `mode: shadow` shows what it would ask as a note and
+never stops a tool. A broken check never stops a tool.
 
 | Setting | Default | |
 |---|---|---|
 | `VERNIER_API_URL`, `VERNIER_API_KEY` | | the Vernier API and your key |
-| `VERNIER_MODE` | `shadow` | `enforce` to ask |
+| `VERNIER_MODE` | `enforce` | `shadow` for notes only |
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
 | `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | `25`, `100` | a subagent's expected steps and its long run (not yet fitted) |
 | `VERNIER_USD_PER_PCT` | learned | list-price USD per 1% of the five-hour window |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples and `log.jsonl` of every decision |
 
-The status line, in `~/.claude/settings.json` (a plugin cannot set it):
+Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the hooks as
+`CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` env var of the same meaning wins (for local tries).
 
-```json
-"statusLine": {"type": "command", "command": "python3 <plugin dir>/statusline/vernier_statusline.py"}
-```
+The status line: a plugin cannot set it, so the start hook keeps a copy of the script at
+`~/.vernier/claude-code/bin/` and `/vernier:setup` points `statusLine` at it.
 
 ## Try it locally
 
