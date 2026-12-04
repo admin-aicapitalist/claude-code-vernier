@@ -5,11 +5,17 @@ PreToolUse on Agent / Task: estimates the subagent (POST /v1/spend/estimate) and
 turns it into a share of the five-hour window with the USD per % learned on this machine; asks
 before the window (with subagents just started) would pass VERNIER_LIMIT_ASK_AT. On pay per token,
 the same against VERNIER_SPEND_CAP_USD.
-PreToolUse on any tool: asks once when a window passes the mark (and again at 95%), with the pace.
+PreToolUse on any tool: asks once when a window passes the mark (and at 95% and 100%), with the
+pace. Past 100% of a window, a plan with extra usage bills every request (Claude Code does not
+say whether the plan has it), so every subagent is asked about in USD at list price.
 
-VERNIER_MODE=shadow (default) shows what it would ask as a note and never stops a tool;
-enforce asks. A broken check never stops a tool: the spend check fails open.
+Enforce (the default) asks; VERNIER_MODE=shadow only notes. In auto mode (and other modes that do
+not show questions) an "ask" may be answered without the person, so the call is held instead
+(denied with the question): Claude asks in the chat, and the same call made again within 10
+minutes goes through. A broken check never stops a tool: the spend check fails open.
 """
+
+import hashlib
 
 import json
 import sys
@@ -20,6 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vernier_spend as v  # noqa: E402
 
 SUBAGENT_TOOLS = ("Agent", "Task")
+# permission modes in which a hook's "ask" may never reach the person
+NO_QUESTIONS = ("auto", "bypassPermissions", "dontAsk")
+CALL = {"session_id": "unknown", "call": "", "mode": ""}  # the tool call being checked (main)
 
 
 def ask_at() -> float:
@@ -31,8 +40,27 @@ def enforce() -> bool:
     return v.env("VERNIER_MODE").lower() != "shadow"
 
 
-def say(msg: str, ask: bool) -> dict:
-    """An ask in enforce mode; a note to the person in shadow mode (or when nothing is asked)."""
+def say(msg: str, ask: bool) -> dict | None:
+    """An ask in enforce mode; a note to the person in shadow mode (or when nothing is asked). In a
+    mode that may not show questions, the call is held: denied with the question for Claude to put
+    to the person; the same call again within 10 minutes goes through."""
+    if ask and enforce() and CALL["mode"] in NO_QUESTIONS:
+        if v.held_before(CALL["session_id"], CALL["call"]):
+            v.log({"event": "held_retry_allowed", "session_id": CALL["session_id"]})
+            return {"systemMessage": f"Vernier spend check: you said yes. {msg}"}
+        v.hold(CALL["session_id"], CALL["call"])
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"Vernier spend check, held for the person's answer: {msg} "
+                    "Ask the person this question in the chat now and wait for their answer. "
+                    "If they say yes, make exactly the same call again within 10 minutes and it "
+                    "goes through; if they say no, do not make it."
+                ),
+            }
+        }
     if ask and enforce():
         return {
             "hookSpecificOutput": {
@@ -124,10 +152,16 @@ def window_marks(inp: dict, g: dict) -> dict | None:
         w = (g.get("windows") or {}).get(name)
         if not w:
             continue
-        marks = [m for m in sorted({ask_at(), 95.0}) if w["pct"] >= m]
+        marks = [m for m in sorted({ask_at(), 95.0, 100.0}) if w["pct"] >= m]
         if not [m for m in marks if v.first_time(f"{name}:{w['resets_at']}:{m:g}")]:
             continue
-        if name == "five_hour":
+        if w["pct"] >= 100:
+            label = "Five-hour" if name == "five_hour" else "Weekly"
+            lines.append(
+                f"{label} window used up (resets {v.when(w['resets_at'])}). If your plan has extra "
+                "usage, every request from now on is billed to it at API list prices."
+            )
+        elif name == "five_hour":
             lines.append(finish_line(w, g, sid))
         else:
             lines.append(f"Weekly window at {w['pct']:.0f}% (resets {v.when(w['resets_at'])}).")
@@ -182,6 +216,19 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     plan = (g or {}).get("plan") or "tokens"
     windows = (g or {}).get("windows") or {}
     event = {"event": "subagent", "session_id": sid, "model": model, "usd": usd, "plan": plan}
+
+    used_up = [w for w in windows.values() if w["pct"] >= 100]
+    if plan == "fixed" and used_up:
+        reset = min(v.when(w["resets_at"]) for w in used_up)
+        msg = (
+            f"{who}: your plan's window is used up (resets {reset}). If your plan has extra usage, "
+            f"this subagent is billed to it: about USD {usd['expected']:.2f} at list price "
+            f"({usd['low']:.2f} to {usd['high']:.2f} on a long run)."
+        )
+        if alt:
+            msg += f" On {alt['model'].split('/', 1)[1]}: about USD {alt['usd']['expected']:.2f}."
+        v.log({**event, "extra_usage": True, "asked": True})
+        return say(msg + " Run it?", ask=True)
 
     if plan == "fixed" and windows.get("five_hour"):
         fh = windows["five_hour"]
@@ -242,6 +289,12 @@ def main() -> int:
             v.stop_work(inp.get("session_id") or "unknown", inp.get("agent_type"))
         elif event == "PreToolUse":
             sid = inp.get("session_id") or "unknown"
+            call = json.dumps([inp.get("tool_name"), inp.get("tool_input")], sort_keys=True)
+            CALL.update(
+                session_id=sid,
+                call=hashlib.sha256(call.encode()).hexdigest()[:16],
+                mode=inp.get("permission_mode") or "",
+            )
             note = None
             if v.first_time(f"statusline:{sid}") and v.ensure_statusline() == "added":
                 # installed mid-session: no start hook ran, so the first tool call turns it on
@@ -253,6 +306,10 @@ def main() -> int:
             g = v.gauge(inp.get("session_id"))
             if inp.get("tool_name") in SUBAGENT_TOOLS:
                 out = subagent(inp, g)
+                decision = ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
+                if decision == "deny":  # held: it did not start
+                    ti = inp.get("tool_input") or {}
+                    v.stop_work(sid, str(ti.get("subagent_type") or ti.get("description") or "subagent")[:100])
             elif g and g.get("windows"):
                 out = window_marks(inp, g)
             elif g:
