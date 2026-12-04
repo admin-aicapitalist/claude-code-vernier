@@ -53,6 +53,19 @@ Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the ho
 The status line: a plugin cannot set it, so the start hook keeps a copy of the script at
 `~/.vernier/claude-code/bin/` and `/vernier:setup` points `statusLine` at it.
 
+## Your numbers, in Claude Code
+
+Ask Claude in plain words, for example "how many Vernier checks have I used this month?", "what
+did Vernier block this week?" or "what did the spend check estimate today?". The plugin's MCP
+server (`mcp/vernier_mcp.py`, standard library only) answers with your key:
+
+| Tool | What it reads |
+|---|---|
+| `vernier_account` | plan, checks and model checks used this month against the plan's limits, reset date, upgrade link |
+| `vernier_verdicts` | verdicts per agent and per check over a period (default the last 7 days) |
+| `vernier_recent_verdicts` | the latest verdicts: when, agent, tool, verdict, why |
+| `vernier_spend_history` | what the spend check estimated and asked on this machine (its local log) |
+
 ## Try it locally
 
 `dev/try-local.sh` runs the Vernier API from the spend check's branch on this machine with today's

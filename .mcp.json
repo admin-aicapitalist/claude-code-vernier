@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "vernier": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/vernier_mcp.py"],
+      "env": {
+        "VERNIER_API_KEY": "${user_config.api_key}",
+        "VERNIER_API_URL": "${user_config.api_url}"
+      }
+    }
+  }
+}

@@ -163,9 +163,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     except urllib.error.HTTPError as e:
         why = {
             401: "the API key was not accepted: run /plugin configure vernier@vernier",
-            429: "a plan or rate limit was reached: see your account at "
-            + v.env("VERNIER_API_URL").rstrip("/")
-            + "/dashboard",
+            429: "a plan or rate limit was reached: ask Claude to show your Vernier account",
         }.get(e.code, f"the API answered {e.code}")
         v.log({"event": "api_error", "session_id": sid, "status": e.code})
         return {"systemMessage": f"Vernier spend check skipped: {why}."}
