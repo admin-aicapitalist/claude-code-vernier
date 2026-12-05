@@ -644,8 +644,91 @@ def pct_range(usd: dict, rate: float) -> dict:
     return {k: v / rate for k, v in usd.items()}
 
 
+USAGE_EVERY_S = 1800  # how often the plan's /usage page is read in the background
+USAGE_EVERY_OUT_S = 120  # more often once a window is used up: the spend is on usage credits
+_MONEY = r"\$\s?([\d,]+(?:\.\d+)?)"
+
+
+def parse_usage(text: str) -> dict:
+    """What Claude Code's /usage page says that the status line input does not: usage credits
+    spent and their limit ("$389.11 / $900.00 spent"), and per-model weekly windows
+    ("Current week (Fable): 54% used")."""
+    out: dict = {"credits": None, "weeks": {}}
+    m = re.search(_MONEY + r"\s*/\s*" + _MONEY + r"\s*spent", text)
+    if m:
+        spent, limit = (float(x.replace(",", "")) for x in m.groups())
+        out["credits"] = {"spent": spent, "limit": limit}
+    for name, pct in re.findall(r"Current week \(([^)]+)\):?\s*(\d+(?:\.\d+)?)% used", text):
+        if name != "all models":
+            out["weeks"][name] = float(pct)
+    return out
+
+
+def usage_page() -> dict:
+    """The last reading of /usage (read_usage), or {} when none."""
+    return read_json(state_dir() / "usage.json", {})
+
+
+def read_usage() -> None:
+    """Run `claude -p /usage` (a page of the plan's numbers, no model call) and keep what it says.
+    No settings, plugins or MCP servers are loaded for it, so no hook or status line runs."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    claude = shutil.which("claude")
+    if not claude:
+        return
+    with tempfile.TemporaryDirectory() as cwd:
+        try:
+            r = subprocess.run(
+                [claude, "-p", "/usage", "--setting-sources", "project", "--strict-mcp-config"],
+                cwd=cwd, capture_output=True, text=True, timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return
+    if r.returncode == 0 and "used" in r.stdout:
+        write_json(state_dir() / "usage.json", {"ts": time.time(), **parse_usage(r.stdout)})
+
+
+def extra_since(session_id: str, cost_usd: float) -> float:
+    """The session's list-price USD when it was first seen past a limit: what it added on extra
+    usage is its USD now less this."""
+    p = state_dir() / "extra-usage.json"
+    rows = {k: r for k, r in read_json(p, {}).items() if time.time() - r["ts"] < 7 * 86400}
+    if session_id not in rows:
+        rows[session_id] = {"ts": time.time(), "usd": cost_usd}
+        write_json(p, rows)
+    return rows[session_id]["usd"]
+
+
+def read_usage_soon(used_up: bool) -> None:
+    """Start read_usage in the background when the last reading is old: the status line must print
+    at once. At most one start per interval, even when the reading fails."""
+    import subprocess
+    import sys
+
+    if env("VERNIER_USAGE_PAGE").lower() == "off":
+        return
+    every = USAGE_EVERY_OUT_S if used_up else USAGE_EVERY_S
+    p = state_dir() / "usage-started.json"
+    if time.time() - read_json(p, {}).get("ts", 0) < every:
+        return
+    write_json(p, {"ts": time.time()})
+    try:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "read-usage"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":  # `python3 vernier_spend.py install-statusline`, from /vernier:setup
     import sys
 
     if sys.argv[1:] == ["install-statusline"]:
         print(install_statusline())
+    elif sys.argv[1:] == ["read-usage"]:  # started by the status line in the background
+        read_usage()

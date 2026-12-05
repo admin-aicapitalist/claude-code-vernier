@@ -76,6 +76,7 @@ a tool.
 | `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
 | `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
+| `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show extra usage; `off` stops it |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
 Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
@@ -86,6 +87,16 @@ The status line: a plugin cannot set it, so the start hook keeps a copy of the s
 `~/.vernier/claude-code/bin/` and points `statusLine` at it when none is set (at session start, or
 on the first tool call after a mid-session install); `/vernier:setup` replaces someone else's
 status line, after asking.
+
+Once any limit is used up (the five-hour window, the week, or a per-model week such as Fable's),
+Claude Code goes on with extra usage (when it is turned on), billed at API prices, while the line
+can read 0% for the five-hour window. The line then says so: `extra usage USD 389.11 of 900 (in
+use; this session ~USD 2.40)`, the month's extra usage against its limit and what this session has
+added since (its list-price USD, which is what extra usage bills). Claude Code does not give extra
+usage to the status line, so the script reads its `/usage` page in the background (`claude -p
+/usage`: no model call, no plugin loaded) and shows the last reading. Behind a gateway with a spend
+limit, Claude Code passes that limit (`rate_limits.spend_limit`) and the line shows it instead:
+`spend USD 40.00 of 100`.
 
 ## Your numbers, in Claude Code
 
