@@ -38,6 +38,14 @@ from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this 
 the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
 learned, it shows USD only.
 
+How many steps a subagent will take is forecast from its task: longer task prompts take more
+steps. The fit comes from this machine's own earlier subagent runs of the same type (read once
+from Claude Code's transcripts and kept in `history.json`, numbers only), and until there are five
+of them from a built-in fit. On 95 recorded subagent runs from 17 of the maintainers' sessions,
+each forecast only from what was known before it started, 66% of forecasts were within 2 times of
+what the run cost (plugin 0.5.0, with a fixed 25 steps: 27%). Readings at 100% of a window, and
+jumps another machine on the same account caused, are left out of the window rate.
+
 Enforce is the default. In default mode Claude Code shows the question. In auto
 mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
 bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
@@ -51,11 +59,12 @@ a tool.
 | `VERNIER_MODE` | `enforce` | `shadow` for notes only |
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
-| `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | `25`, `100` | a subagent's expected steps and its long run (not yet fitted) |
-| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | `12000`, `600` | a subagent's prompt before its task, and its output per step |
+| `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | learned | fix a subagent's expected steps and its long run |
+| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | learned, else `12000`, `600` | a subagent's prompt before its task, and its output per step |
+| `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the forecast learns from |
 | `VERNIER_USD_PER_PCT` | learned | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
-| `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples and `log.jsonl` of every decision |
+| `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
 Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the hooks as
 `CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` env var of the same meaning wins (for local tries).

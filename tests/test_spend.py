@@ -62,6 +62,54 @@ class SpendTest(unittest.TestCase):
         rate, n = v.usd_per_pct(v.samples())
         self.assertEqual((rate, n), (0.5, 1))
 
+    def test_the_rate_skips_a_capped_window_and_a_jump_from_elsewhere(self):
+        rows = [
+            {"session_id": "a", "resets_at": 1, "ts": 1, "pct": 20, "cost_usd": 0.0},
+            {"session_id": "a", "resets_at": 1, "ts": 2, "pct": 22, "cost_usd": 0.6},
+            {"session_id": "a", "resets_at": 1, "ts": 3, "pct": 33, "cost_usd": 0.65},  # another machine
+            {"session_id": "a", "resets_at": 1, "ts": 4, "pct": 35, "cost_usd": 1.25},
+            {"session_id": "b", "resets_at": 2, "ts": 1, "pct": 99, "cost_usd": 0.0},
+            {"session_id": "b", "resets_at": 2, "ts": 2, "pct": 100, "cost_usd": 0.1},
+            {"session_id": "b", "resets_at": 2, "ts": 3, "pct": 100, "cost_usd": 3.0},  # capped
+        ]
+        rate, n = v.usd_per_pct(rows)
+        self.assertAlmostEqual(rate, 0.3)
+        self.assertEqual(n, 1)
+
+    def write_run(self, n, agent_type, prompt_chars, steps, model="claude-opus-5-5"):
+        d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "p" / f"sess{n}" / "subagents"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"agent-{n}.meta.json").write_text(json.dumps({"agentType": agent_type}))
+        lines = [{"type": "user", "message": {"role": "user", "content": "x" * prompt_chars}}]
+        for s in range(steps):
+            usage = {"input_tokens": 10, "cache_read_input_tokens": 15000, "output_tokens": 500}
+            lines.append({"type": "assistant", "message": {"id": f"m{s}", "model": model, "usage": usage}})
+        t = d / f"agent-{n}.jsonl"
+        t.write_text("\n".join(json.dumps(x) for x in lines))
+        os.utime(t, (time.time() - 3600, time.time() - 3600))
+
+    def test_steps_come_from_the_prompt_and_this_machines_runs(self):
+        part = v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 1000}, "claude-opus-5-5")
+        self.assertEqual(part["learned_from"], 0)  # the built-in fit
+        short = part["steps"]
+        self.assertGreater(v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 3000}, "claude-opus-5-5")["steps"], short)
+        for n, (chars, steps) in enumerate([(1000, 4), (1500, 6), (2000, 8), (3000, 12), (4000, 16)]):
+            self.write_run(n, "Explore", chars, steps)
+        part = v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 2000}, "claude-opus-5-5")
+        self.assertEqual(part["learned_from"], 5)
+        self.assertTrue(7 <= part["steps"] <= 10)
+        self.assertGreaterEqual(part["max_steps"], 2 * part["steps"])
+        self.assertEqual(part["output_tokens_per_step"], 500)
+        # far outside the prompts seen here: the built-in fit, not an extrapolation
+        self.assertEqual(v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 100}, "claude-opus-5-5")["learned_from"], 0)
+
+    def test_a_subagent_setting_wins_over_what_was_learned(self):
+        os.environ["VERNIER_SUBAGENT_STEPS"] = "40"
+        try:
+            self.assertEqual(v.subagent_part({"prompt": "p"}, "claude-opus-5-5")["steps"], 40)
+        finally:
+            del os.environ["VERNIER_SUBAGENT_STEPS"]
+
     def test_still_learning_gives_usd_only(self):
         v.save_gauge(status("s1", 10, 1.0))
         with mock.patch.object(v, "api_estimate", fake_estimate):
