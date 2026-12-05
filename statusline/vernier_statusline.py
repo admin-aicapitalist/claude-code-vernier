@@ -31,6 +31,15 @@ def main() -> int:
         w = g["windows"].get(key)
         if w:
             bits.append(f"{label} {w['pct']:.0f}%" + (f" (resets {v.when(w['resets_at'])})" if key == "five_hour" else ""))
+    used_up = any(w["pct"] >= 100 for w in g["windows"].values())
+    try:
+        v.read_usage_soon(used_up)
+        credits = v.usage_page().get("credits")
+    except Exception:  # a broken part never blanks the line
+        credits = None
+    if credits and used_up:
+        # past a window's limit Claude Code goes on with usage credits: say so, or "0%" looks free
+        bits.append(f"credits USD {credits['spent']:.2f} of {credits['limit']:.0f}" + " (in use)")
     bits.append(f"USD {g['cost_usd']:.2f} list")
     try:
         rate, _ = v.known_rate()  # what 1% of the window costs, as the API last said

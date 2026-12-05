@@ -73,6 +73,7 @@ def entry_points() -> None:
             "VERNIER_API_URL": f"http://127.0.0.1:{api.server_port}",
             "VERNIER_API_KEY": "vk_check",
             "VERNIER_API_TIMEOUT_S": "1",
+            "VERNIER_USAGE_PAGE": "off",  # no background `claude -p /usage` from the checks
         }
         status = {
             "session_id": "s1",
