@@ -210,56 +210,52 @@ def samples() -> list[dict]:
     return out
 
 
-JUMP_PCT = 3  # a move this large between two readings is checked against the spend behind it
-
-
-def usd_per_pct(rows: list[dict], min_pct: float = 2.0) -> tuple[float | None, int]:
-    """List-price USD that moved the five-hour window by one percent, from this machine's sessions:
-    the session's spend over the window's moves, step by step between readings, pooled over every
-    session and window. Left out: readings at 100% (the window stops moving while the spend goes
-    on), and jumps of JUMP_PCT points or more with less than a third of the usual spend behind them
-    (another session or machine on the same account moved the window). What other sessions add in
-    small steps is still counted, so this can lean low (projections lean high).
-    VERNIER_USD_PER_PCT overrides it. Returns the rate and the number of windows it came from."""
+def usd_per_pct(rows: list[dict], min_pct: float = 3.0) -> tuple[float | None, int]:
+    """List-price USD that moves the five-hour window by one percent, from this machine's sessions.
+    The window belongs to the whole account: other sessions and machines move it too, so one
+    session's spend over the points the window moved can only understate the rate. So the rate is
+    the highest such ratio over the sessions whose window moved at least `min_pct` points (readings
+    at 100% left out, where the window stops moving), with one point added to the move for the
+    whole-percent reading. VERNIER_USD_PER_PCT overrides it. Returns the rate and the number of
+    session windows it was chosen from."""
     forced = env_float("VERNIER_USD_PER_PCT", 0)
     if forced > 0:
         return forced, -1
     seg: dict[tuple, list[dict]] = {}
     for r in rows:
-        seg.setdefault((r["session_id"], r["resets_at"]), []).append(r)
-    steps = []  # (window, points moved, USD spent) between two readings
-    for key, rs in seg.items():
+        if r["pct"] < 100:
+            seg.setdefault((r["session_id"], r["resets_at"]), []).append(r)
+    rates = []
+    for rs in seg.values():
         rs.sort(key=lambda r: r["ts"])
-        for a, b in zip(rs, rs[1:]):
-            if a["pct"] >= 100 or b["pct"] >= 100:
-                continue
-            dp, dc = b["pct"] - a["pct"], b["cost_usd"] - a["cost_usd"]
-            if dp >= 0 and dc >= 0:
-                steps.append((key, dp, dc))
-
-    def pooled(xs):
-        p = sum(x[1] for x in xs)
-        return (sum(x[2] for x in xs) / p) if p else None
-
-    rate = pooled(steps)
-    if rate:
-        steps = [x for x in steps if not (x[1] >= JUMP_PCT and x[2] / x[1] < rate / 3)]
-    points = sum(x[1] for x in steps)
-    rate = pooled(steps) if points >= min_pct else None
-    windows = len({x[0] for x in steps if x[1] > 0})
-    return (rate if rate and rate > 0 else None), (windows if rate else 0)
+        dp = rs[-1]["pct"] - rs[0]["pct"]
+        dc = rs[-1]["cost_usd"] - rs[0]["cost_usd"]
+        if dp >= min_pct and dc > 0:
+            rates.append(dc / (dp + 1))
+    return (max(rates) if rates else None), len(rates)
 
 
 # ---------- earlier subagent runs on this machine ----------
 HISTORY_MIN = 5  # runs of a type before this machine's own fit is used
 # Steps grow with the task's prompt: log(steps) = a + b * log(prompt characters), sd the spread of
-# log(steps) around it. Until a machine has its own runs of a type, these are used: fitted on 78
-# subagent runs from the maintainers' own Claude Code sessions (Nov to Dec 2026).
+# log(steps) around it. Until a machine has its own runs of a type (and thoroughness), these are
+# used: fitted on 91 subagent runs from the maintainers' own Claude Code sessions (Nov to Dec 2026).
 RANGE_SLACK = 1.5  # the local fit is used for prompts up to 1.5 times outside the lengths it saw
-PRIOR_FIT = {"Explore": (-6.195, 1.204, 0.407), "*": (-2.878, 0.721, 0.728)}
+PRIOR_FIT = {"Explore": (-6.238, 1.201, 0.418), "*": (-3.052, 0.745, 0.716)}
+# a run's first request (system prompt, tools and task, in tokens) and its output per step, until
+# a machine has its own runs of the type: medians of the same 91 runs
+PRIOR_SIZES = {"Explore": (16300, 570), "general-purpose": (30800, 1750), "*": (16300, 1070)}
 HISTORY_LAST = 50  # the most recent runs of a kind count
 HISTORY_READ_PER_CALL = 200  # transcripts read in one hook call; the rest on the next
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+# Explore prompts say how thorough to be; runs are compared with runs of the same level
+# (on the founder's runs: "quick" 2 steps, "medium" 5 to 15, "very thorough" 9 to 70)
+THOROUGHNESS = re.compile(r"\b(very thorough|medium|quick)\b", re.I)
+
+
+def thoroughness(prompt: str) -> str | None:
+    m = THOROUGHNESS.search(prompt or "")
+    return m.group(1).lower() if m else None
 
 
 def projects_dir() -> Path:
@@ -273,7 +269,7 @@ def run_row(transcript: Path, agent_type: str | None) -> dict | None:
     """One finished subagent run from its transcript: its prompt's length, steps (model
     responses), the first request's size, output per step, the model."""
     seen, first, out, models = set(), None, 0, {}
-    prompt_chars = None
+    prompt_chars = level = None
     with open(transcript, encoding="utf-8", errors="replace") as f:
         for line in f:
             if prompt_chars is None and '"user"' in line:
@@ -283,7 +279,9 @@ def run_row(transcript: Path, agent_type: str | None) -> dict | None:
                     d = {}
                 if d.get("type") == "user":
                     c = (d.get("message") or {}).get("content")
-                    prompt_chars = len(c if isinstance(c, str) else json.dumps(c))
+                    text = c if isinstance(c, str) else json.dumps(c)
+                    prompt_chars = len(text)
+                    level = thoroughness(text)
             if '"usage"' not in line:
                 continue
             try:
@@ -305,6 +303,7 @@ def run_row(transcript: Path, agent_type: str | None) -> dict | None:
         "type": agent_type or "general-purpose",
         "model": model_id(max(models, key=models.get)),
         "prompt_chars": prompt_chars,
+        "thoroughness": level,
         "steps": len(seen),
         "first": first,
         "out_per_step": round(out / len(seen)),
@@ -330,7 +329,8 @@ def history() -> list[dict]:
         except OSError:
             continue
         old = cache.get(str(tp))
-        if (old and old.get("size") == st.st_size) or now - st.st_mtime < 120:
+        current = old and old.get("size") == st.st_size and "thoroughness" in (old.get("row") or {"thoroughness": 0})
+        if current or now - st.st_mtime < 120:
             continue  # known, or still running
         if read >= HISTORY_READ_PER_CALL:
             break
@@ -358,16 +358,17 @@ def fit_steps(rows: list[dict]) -> tuple[float, float, float] | None:
     return a, b, statistics.pstdev([y - a - b * x for x, y in xy])
 
 
-def learned_run(agent_type: str, model: str, prompt_chars: int) -> dict:
+def learned_run(agent_type: str, model: str, prompt_chars: int, level: str | None = None) -> dict:
     """What this run will likely take: steps from its prompt's length, fitted on this machine's
     last runs of the same type (same model first) when the prompt's length is within what they
     saw, else the built-in fit; `long` is the 90th
     percentile. The first request's size and output per step are the median of those runs, when
     there are enough. `n` is how many of this machine's runs it came from (0: the built-in fit)."""
-    rows = history()
-    same = [r for r in rows if r["type"] == agent_type and r["model"] == model]
+    # the same type, asked for the same thoroughness (Explore's "quick", "medium", "very thorough")
+    rows = [r for r in history() if r["type"] == agent_type and r.get("thoroughness") == level]
+    same = [r for r in rows if r["model"] == model]
     if len(same) < HISTORY_MIN:
-        same = [r for r in rows if r["type"] == agent_type]
+        same = rows
     same = sorted(same, key=lambda r: r["ended"])[-HISTORY_LAST:]
     fit = fit_steps(same)
     seen = [r["prompt_chars"] for r in same if r.get("prompt_chars")]
@@ -442,7 +443,7 @@ def subagent_part(tool_input: dict, session_model: str | None, model: str | None
     m = model or model_id(tool_input.get("model")) or session_model or "claude-sonnet-5-5"
     prompt = str(tool_input.get("prompt") or "")
     agent_type = str(tool_input.get("subagent_type") or "general-purpose")
-    h = learned_run(agent_type, m, len(prompt))
+    h = learned_run(agent_type, m, len(prompt), thoroughness(prompt))
     part = {
         "name": str(tool_input.get("subagent_type") or tool_input.get("description") or "subagent")[
             :100
@@ -450,8 +451,9 @@ def subagent_part(tool_input: dict, session_model: str | None, model: str | None
         "model": f"anthropic/{m}",
         "steps": h["steps"],
         "max_steps": max(h["long"], 2 * h["steps"]),
-        "prompt_tokens": h.get("first") or 12000 + len(prompt) // 4,
-        "output_tokens_per_step": h.get("out_per_step") or 600,
+        "prompt_tokens": h.get("first") or PRIOR_SIZES.get(agent_type, PRIOR_SIZES["*"])[0],
+        "output_tokens_per_step": h.get("out_per_step")
+        or PRIOR_SIZES.get(agent_type, PRIOR_SIZES["*"])[1],
         "learned_from": h["n"],
     }
     for key, name in (
@@ -540,6 +542,18 @@ def pending(session_id: str, add: dict | None = None) -> list[dict]:
         rows.append({"ts": now, "session_id": session_id, **add})
     write_json(p, rows)
     return mine
+
+
+def unpend(session_id: str, name: str) -> None:
+    """A held call did not start: take its estimate out of the pending ones (else the same call,
+    made again after the person's yes, is counted twice)."""
+    p = state_dir() / "pending.json"
+    rows = read_json(p, [])
+    for i in range(len(rows) - 1, -1, -1):
+        if rows[i]["session_id"] == session_id and rows[i].get("name") == name:
+            del rows[i]
+            write_json(p, rows)
+            return
 
 
 RETRY_S = 600  # a call held in auto mode goes through when it is made again within this

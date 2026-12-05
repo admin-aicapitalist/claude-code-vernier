@@ -311,7 +311,9 @@ def main() -> int:
                 decision = ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
                 if decision == "deny":  # held: it did not start
                     ti = inp.get("tool_input") or {}
-                    v.stop_work(sid, str(ti.get("subagent_type") or ti.get("description") or "subagent")[:100])
+                    name = str(ti.get("subagent_type") or ti.get("description") or "subagent")[:100]
+                    v.stop_work(sid, name)
+                    v.unpend(sid, name)
             elif g and g.get("windows"):
                 out = window_marks(inp, g)
             elif g:
