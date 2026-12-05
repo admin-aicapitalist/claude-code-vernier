@@ -10,7 +10,7 @@
     "api_key": {
       "type": "string",
       "title": "Vernier API key",
-      "description": "Your key from the sign-up page (starts with vk_).",
+      "description": "Starts with vk_. No key yet? Get one free: https://vernier-api-4sut5e5a6q-ez.a.run.app/signup?s=plugin",
       "sensitive": true,
       "required": true
     },
