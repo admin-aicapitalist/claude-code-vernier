@@ -45,13 +45,13 @@ from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this 
 the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
 learned, it shows USD only.
 
-How many steps a subagent will take is forecast from its task: longer task prompts take more
-steps, and an Explore task's thoroughness ("quick", "medium", "very thorough") decides which earlier
-runs it is compared with. The fit comes from this machine's own earlier subagent runs of the same
-type and thoroughness (read once from Claude Code's transcripts and kept in `history.json`, numbers
-only), and until there are five of them from a built-in fit. On 98 recorded subagent runs from 18
-of the maintainers' sessions, each forecast only from what was known before it started, 63% of
-forecasts were within 2 times of what the run cost (plugin 0.5.0, with a fixed 25 steps: 27%).
+How many steps a subagent will take, and so what it costs, is forecast by the Vernier API. The
+plugin sends what is known before the subagent starts: its type and model, the length of its task
+prompt in characters (never the text), the thoroughness the prompt states ("quick", "medium",
+"very thorough"), and a summary of this machine's earlier runs of the same kind (how many, their
+median steps, first request size and output per step, read once from Claude Code's transcripts
+and kept in `history.json`, numbers only). How well the forecast does is measured and published
+with the API, not here.
 The window rate is taken from the session that measured it best: other machines on the same account
 move the window too, so a session's own spend per point can only understate it.
 
@@ -71,9 +71,9 @@ a tool.
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
 | `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` | `5` | subagents one prompt may start before it asks; `0`: never |
 | `VERNIER_LIMIT_SUBAGENT_CALLS` | `100` | tool calls one subagent may make before it asks; `0`: never |
-| `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | learned | fix a subagent's expected steps and its long run |
-| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | learned | a subagent's first request (system prompt and tools) before its task, and its output per step |
-| `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the forecast learns from |
+| `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | forecast | fix a subagent's expected steps and its long run |
+| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | forecast | a subagent's first request (system prompt and tools) before its task, and its output per step |
+| `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
 | `VERNIER_USD_PER_PCT` | learned | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |

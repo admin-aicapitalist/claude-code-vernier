@@ -91,30 +91,23 @@ class SpendTest(unittest.TestCase):
         t.write_text("\n".join(json.dumps(x) for x in lines))
         os.utime(t, (time.time() - 3600, time.time() - 3600))
 
-    def test_steps_come_from_the_prompt_and_this_machines_runs(self):
-        part = v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 1000}, "claude-opus-5-5")
-        self.assertEqual(part["learned_from"], 0)  # the built-in fit
-        short = part["steps"]
-        self.assertGreater(v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 3000}, "claude-opus-5-5")["steps"], short)
-        for n, (chars, steps) in enumerate([(1000, 4), (1500, 6), (2000, 8), (3000, 12), (4000, 16)]):
-            self.write_run(n, "Explore", chars, steps)
-        part = v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 2000}, "claude-opus-5-5")
-        self.assertEqual(part["learned_from"], 5)
-        self.assertTrue(7 <= part["steps"] <= 10)
-        self.assertGreaterEqual(part["max_steps"], 2 * part["steps"])
-        self.assertEqual(part["output_tokens_per_step"], 500)
-        # far outside the prompts seen here: the built-in fit, not an extrapolation
-        self.assertEqual(v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 100}, "claude-opus-5-5")["learned_from"], 0)
+    def test_the_api_gets_what_is_known_not_a_forecast(self):
+        part = v.subagent_part({"subagent_type": "Explore", "prompt": "Thoroughness: medium. " + "x" * 978}, "claude-opus-5-5")
+        self.assertEqual(part["agent"], {"type": "Explore", "prompt_chars": 1000, "thoroughness": "medium", "history": {"runs": 0}})
+        self.assertNotIn("steps", part)  # the forecast is the API's
+        for n, (chars, steps) in enumerate([(1000, 4), (1500, 6), (2000, 8)]):
+            self.write_run(n, "Explore", chars, steps, prompt="medium ")
+        h = v.subagent_part({"subagent_type": "Explore", "prompt": "medium " + "x" * 2000}, "claude-opus-5-5")["agent"]["history"]
+        self.assertEqual((h["runs"], h["median_steps"], h["output_tokens_per_step"]), (3, 6, 500))
 
-    def test_history_of_another_thoroughness_is_not_used(self):
+    def test_history_of_another_thoroughness_is_not_sent(self):
         # this machine's Explore runs were "very thorough" sweeps; a "medium" map is not one of them
-        for n, chars in enumerate([1800, 2000, 2200, 2500, 3000]):
+        for n, chars in enumerate([1800, 2000, 2200]):
             self.write_run(n, "Explore", chars, 40, prompt="Thoroughness: very thorough. ")
         thorough = v.subagent_part({"subagent_type": "Explore", "prompt": "very thorough " + "x" * 2000}, "claude-opus-5-5")
         medium = v.subagent_part({"subagent_type": "Explore", "prompt": "Thoroughness: medium. " + "x" * 1000}, "claude-opus-5-5")
-        self.assertEqual(thorough["learned_from"], 5)
-        self.assertEqual(medium["learned_from"], 0)
-        self.assertLess(medium["steps"], 15)
+        self.assertEqual(thorough["agent"]["history"]["runs"], 3)
+        self.assertEqual(medium["agent"]["history"], {"runs": 0})
 
     def test_a_held_call_made_again_is_not_counted_twice(self):
         v.save_gauge(status("s1", 75, 0.2))  # USD 2 at 0.25 per point: 75% -> 83%, past the mark
