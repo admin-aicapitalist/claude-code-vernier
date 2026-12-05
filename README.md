@@ -76,6 +76,7 @@ a tool.
 | `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
 | `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
+| `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show usage credits spent; `off` stops it |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
 Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
@@ -86,6 +87,12 @@ The status line: a plugin cannot set it, so the start hook keeps a copy of the s
 `~/.vernier/claude-code/bin/` and points `statusLine` at it when none is set (at session start, or
 on the first tool call after a mid-session install); `/vernier:setup` replaces someone else's
 status line, after asking.
+
+Once a window is used up, Claude Code goes on with usage credits (when they are turned on) while
+the line can read 0% for the five-hour window, so the line then adds what the credits stand at:
+`credits USD 389.11 of 900 (in use)`. Claude Code does not give credits to the status line, so the
+script reads its `/usage` page in the background (`claude -p /usage`: no model call, no plugin
+loaded) and shows the last reading.
 
 ## Your numbers, in Claude Code
 
