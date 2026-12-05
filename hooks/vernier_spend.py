@@ -14,7 +14,6 @@ pay-per-token sessions in USD against VERNIER_SPEND_CAP_USD. The USD figures are
 """
 
 import json
-import math
 import os
 import re
 import statistics
@@ -39,6 +38,8 @@ OPTIONS = {
     "VERNIER_API_URL": "API_URL",
     "VERNIER_MODE": "MODE",
     "VERNIER_LIMIT_ASK_AT": "ASK_AT",
+    "VERNIER_LIMIT_SUBAGENTS_PER_PROMPT": "SUBAGENTS_PER_PROMPT",
+    "VERNIER_LIMIT_SUBAGENT_CALLS": "SUBAGENT_CALLS",
 }
 DEFAULTS = {"VERNIER_API_URL": "https://vernier-api-4sut5e5a6q-ez.a.run.app", "VERNIER_MODE": "enforce"}
 
@@ -210,41 +211,54 @@ def samples() -> list[dict]:
     return out
 
 
-def usd_per_pct(rows: list[dict], min_pct: float = 3.0) -> tuple[float | None, int]:
-    """List-price USD that moves the five-hour window by one percent, from this machine's sessions.
-    The window belongs to the whole account: other sessions and machines move it too, so one
-    session's spend over the points the window moved can only understate the rate. So the rate is
-    the highest such ratio over the sessions whose window moved at least `min_pct` points (readings
-    at 100% left out, where the window stops moving), with one point added to the move for the
-    whole-percent reading. VERNIER_USD_PER_PCT overrides it. Returns the rate and the number of
-    session windows it was chosen from."""
-    forced = env_float("VERNIER_USD_PER_PCT", 0)
-    if forced > 0:
-        return forced, -1
+def window_segments(rows: list[dict]) -> list[dict]:
+    """Per session and five-hour window: how many points the window moved and what the session
+    spent over the same readings (readings at 100% left out, where the window stops moving). The
+    API turns these into what 1% of the window costs."""
     seg: dict[tuple, list[dict]] = {}
     for r in rows:
         if r["pct"] < 100:
             seg.setdefault((r["session_id"], r["resets_at"]), []).append(r)
-    rates = []
+    out = []
     for rs in seg.values():
         rs.sort(key=lambda r: r["ts"])
-        dp = rs[-1]["pct"] - rs[0]["pct"]
-        dc = rs[-1]["cost_usd"] - rs[0]["cost_usd"]
-        if dp >= min_pct and dc > 0:
-            rates.append(dc / (dp + 1))
-    return (max(rates) if rates else None), len(rates)
+        points, usd = rs[-1]["pct"] - rs[0]["pct"], rs[-1]["cost_usd"] - rs[0]["cost_usd"]
+        if points > 0 and usd > 0:
+            out.append({"points": round(points, 3), "usd": round(usd, 6)})
+    return out[-1000:]
+
+
+def window_body() -> dict:
+    """The window part of an estimate request: the rate when set by hand, else the segments."""
+    forced = env_float("VERNIER_USD_PER_PCT", 0)
+    return {"usd_per_pct": forced} if forced > 0 else {"segments": window_segments(samples())}
+
+
+def known_rate() -> tuple[float | None, str]:
+    """What 1% of the window costs, as the API last said (kept between calls), and where from."""
+    forced = env_float("VERNIER_USD_PER_PCT", 0)
+    if forced > 0:
+        return forced, "set by hand"
+    r = read_json(state_dir() / "rate.json", {})
+    if not r.get("usd_per_pct"):
+        return None, ""
+    return r["usd_per_pct"], f"learned from {r.get('sessions', 0)} session(s)"
+
+
+def keep_rate(window: dict | None) -> float | None:
+    """The API's rate from an estimate answer, kept for the session start and the marks."""
+    if not window or not window.get("usd_per_pct"):
+        return None
+    if window.get("source") == "learned":
+        write_json(
+            state_dir() / "rate.json",
+            {"usd_per_pct": window["usd_per_pct"], "sessions": window.get("sessions", 0)},
+        )
+    return window["usd_per_pct"]
 
 
 # ---------- earlier subagent runs on this machine ----------
-HISTORY_MIN = 5  # runs of a type before this machine's own fit is used
-# Steps grow with the task's prompt: log(steps) = a + b * log(prompt characters), sd the spread of
-# log(steps) around it. Until a machine has its own runs of a type (and thoroughness), these are
-# used: fitted on 91 subagent runs from the maintainers' own Claude Code sessions (Nov to Dec 2026).
-RANGE_SLACK = 1.5  # the local fit is used for prompts up to 1.5 times outside the lengths it saw
-PRIOR_FIT = {"Explore": (-6.238, 1.201, 0.418), "*": (-3.052, 0.745, 0.716)}
-# a run's first request (system prompt, tools and task, in tokens) and its output per step, until
-# a machine has its own runs of the type: medians of the same 91 runs
-PRIOR_SIZES = {"Explore": (16300, 570), "general-purpose": (30800, 1750), "*": (16300, 1070)}
+HISTORY_MIN = 3  # runs of a kind before this machine's summary is sent with a forecast request
 HISTORY_LAST = 50  # the most recent runs of a kind count
 HISTORY_READ_PER_CALL = 200  # transcripts read in one hook call; the rest on the next
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
@@ -345,48 +359,24 @@ def history() -> list[dict]:
     return [e["row"] for e in cache.values() if e.get("row")]
 
 
-def fit_steps(rows: list[dict]) -> tuple[float, float, float] | None:
-    """log(steps) = a + b * log(prompt characters) by least squares, b kept between 0 and 2."""
-    xy = [(math.log(r["prompt_chars"]), math.log(r["steps"])) for r in rows if r.get("prompt_chars")]
-    if len(xy) < HISTORY_MIN:
-        return None
-    mx = statistics.fmean(x for x, _ in xy)
-    my = statistics.fmean(y for _, y in xy)
-    sxx = sum((x - mx) ** 2 for x, _ in xy)
-    b = min(2.0, max(0.0, sum((x - mx) * (y - my) for x, y in xy) / sxx)) if sxx else 0.0
-    a = my - b * mx
-    return a, b, statistics.pstdev([y - a - b * x for x, y in xy])
-
-
-def learned_run(agent_type: str, model: str, prompt_chars: int, level: str | None = None) -> dict:
-    """What this run will likely take: steps from its prompt's length, fitted on this machine's
-    last runs of the same type (same model first) when the prompt's length is within what they
-    saw, else the built-in fit; `long` is the 90th
-    percentile. The first request's size and output per step are the median of those runs, when
-    there are enough. `n` is how many of this machine's runs it came from (0: the built-in fit)."""
-    # the same type, asked for the same thoroughness (Explore's "quick", "medium", "very thorough")
+def history_summary(agent_type: str, model: str, level: str | None = None) -> dict:
+    """This machine's last runs of the same type and thoroughness (the same model first, when there
+    are enough), summarised for the API's step forecast: how many, their median steps, first
+    request size and output per step. Numbers only; the forecast itself is the API's."""
     rows = [r for r in history() if r["type"] == agent_type and r.get("thoroughness") == level]
     same = [r for r in rows if r["model"] == model]
     if len(same) < HISTORY_MIN:
         same = rows
     same = sorted(same, key=lambda r: r["ended"])[-HISTORY_LAST:]
-    fit = fit_steps(same)
-    seen = [r["prompt_chars"] for r in same if r.get("prompt_chars")]
-    if fit and not min(seen) / RANGE_SLACK <= prompt_chars <= max(seen) * RANGE_SLACK:
-        fit = None  # a prompt unlike any seen here: no extrapolating this machine's fit
-    n = len(same) if fit else 0
-    a, b, sd = fit or PRIOR_FIT.get(agent_type, PRIOR_FIT["*"])
-    mid = a + b * math.log(max(prompt_chars, 1))
-    out = {
-        "n": n,
-        # the mean of the spread, not its middle: a few long runs carry much of the cost
-        "steps": max(1, round(math.exp(mid + sd * sd / 2))),
-        "long": max(2, round(math.exp(mid + 1.28 * sd))),
+    if len(same) < HISTORY_MIN:
+        return {"runs": len(same)}
+    firsts = [r["first"] for r in same if r.get("first")]
+    return {
+        "runs": len(same),
+        "median_steps": statistics.median(r["steps"] for r in same),
+        "first_request_tokens": round(statistics.median(firsts)) if firsts else None,
+        "output_tokens_per_step": round(statistics.median(r["out_per_step"] for r in same)),
     }
-    if len(same) >= HISTORY_MIN:
-        out["first"] = round(statistics.median(r["first"] for r in same if r["first"]))
-        out["out_per_step"] = round(statistics.median(r["out_per_step"] for r in same))
-    return out
 
 
 def pace_pct_per_min(rows: list[dict], session_id: str, window_s: float = 900) -> float | None:
@@ -407,7 +397,7 @@ def api_estimate(parts: list[dict], cap_usd: float | None = None) -> dict:
     if not base:
         raise RuntimeError("VERNIER_API_URL is not set")
     url = base.rstrip("/") + "/v1/spend/estimate"
-    body = {"parts": [{k: v for k, v in p.items() if k != "learned_from"} for p in parts]}
+    body = {"parts": parts, "window": window_body()}
     if cap_usd is not None:
         body["cap_usd"] = cap_usd
     req = urllib.request.Request(
@@ -437,24 +427,25 @@ def transcript_model(path: str | None) -> str | None:
 
 
 def subagent_part(tool_input: dict, session_model: str | None, model: str | None = None) -> dict:
-    """The subagent's plan for POST /v1/spend/estimate: from this machine's earlier runs of the
-    same kind when there are enough (`learned_from` says how many), else the default guesses. A
-    VERNIER_SUBAGENT_* setting wins over both."""
+    """The subagent for POST /v1/spend/estimate: what is known before it starts (type, model, the
+    length of its task prompt, the thoroughness it states, this machine's summary of earlier runs
+    of the kind); the API forecasts its steps and sizes. A VERNIER_SUBAGENT_* setting is sent as
+    given and wins over the forecast."""
     m = model or model_id(tool_input.get("model")) or session_model or "claude-sonnet-5-5"
     prompt = str(tool_input.get("prompt") or "")
     agent_type = str(tool_input.get("subagent_type") or "general-purpose")
-    h = learned_run(agent_type, m, len(prompt), thoroughness(prompt))
+    level = thoroughness(prompt)
     part = {
         "name": str(tool_input.get("subagent_type") or tool_input.get("description") or "subagent")[
             :100
         ],
         "model": f"anthropic/{m}",
-        "steps": h["steps"],
-        "max_steps": max(h["long"], 2 * h["steps"]),
-        "prompt_tokens": h.get("first") or PRIOR_SIZES.get(agent_type, PRIOR_SIZES["*"])[0],
-        "output_tokens_per_step": h.get("out_per_step")
-        or PRIOR_SIZES.get(agent_type, PRIOR_SIZES["*"])[1],
-        "learned_from": h["n"],
+        "agent": {
+            "type": agent_type,
+            "prompt_chars": len(prompt),
+            "thoroughness": level,
+            "history": history_summary(agent_type, m, level),
+        },
     }
     for key, name in (
         ("steps", "VERNIER_SUBAGENT_STEPS"),
@@ -462,7 +453,7 @@ def subagent_part(tool_input: dict, session_model: str | None, model: str | None
         ("output_tokens_per_step", "VERNIER_SUBAGENT_OUTPUT_TOKENS"),
     ):
         if env(name):
-            part[key] = int(env_float(name, part[key]))
+            part[key] = int(env_float(name, 0))
     if env("VERNIER_SUBAGENT_BASE_TOKENS"):
         part["prompt_tokens"] = int(env_float("VERNIER_SUBAGENT_BASE_TOKENS", 0)) + len(prompt) // 4
     return part
@@ -559,26 +550,47 @@ def unpend(session_id: str, name: str) -> None:
 RETRY_S = 600  # a call held in auto mode goes through when it is made again within this
 
 
-def held_before(session_id: str, call: str) -> bool:
-    """True when this exact call was held (denied with a question) in the last RETRY_S seconds:
-    the person was asked in the chat and said yes. Each hold lets one retry through."""
-    p = state_dir() / "held.json"
+def held_rows(now: float) -> dict:
+    rows = read_json(state_dir() / "held.json", {})
+    return {k: r for k, r in rows.items() if isinstance(r, dict) and now - r["ts"] <= RETRY_S}
+
+
+def held_before(session_id: str, call: str, prompt_id: str | None = None) -> bool:
+    """True when this exact call was held (denied with a question) in the last RETRY_S seconds and
+    the person has written since (a new prompt id: their answer). Made again with no message from
+    the person in between, as in an unattended run, it stays held. Each hold lets one retry through."""
     now = time.time()
-    rows = {k: t for k, t in read_json(p, {}).items() if now - t <= RETRY_S}
+    rows = held_rows(now)
     key = f"{session_id}:{call}"
-    found = key in rows
+    r = rows.get(key)
+    found = bool(r) and (not prompt_id or not r.get("prompt") or r["prompt"] != prompt_id)
     if found:
         rows.pop(key)
-    write_json(p, rows)
+        write_json(state_dir() / "held.json", rows)
     return found
 
 
-def hold(session_id: str, call: str) -> None:
-    p = state_dir() / "held.json"
+def hold(session_id: str, call: str, prompt_id: str | None = None) -> None:
     now = time.time()
-    rows = {k: t for k, t in read_json(p, {}).items() if now - t <= RETRY_S}
-    rows[f"{session_id}:{call}"] = now
+    rows = held_rows(now)
+    rows[f"{session_id}:{call}"] = {"ts": now, "prompt": prompt_id}
+    write_json(state_dir() / "held.json", rows)
+
+
+def tally(name: str, key: str, item: str | None = None, keep_s: float = 7 * 86400) -> int:
+    """How many distinct items were seen under `key` (an item seen again counts once: a held call
+    made again after the person's yes is the same call); without an item, a plain counter."""
+    p = state_dir() / f"{name}.json"
+    now = time.time()
+    rows = {k: r for k, r in read_json(p, {}).items() if now - r["ts"] <= keep_s}
+    r = rows.setdefault(key, {"ts": now, "items": [], "n": 0})
+    if item is None:
+        r["n"] += 1
+    elif item not in r["items"]:
+        r["items"].append(item)
+    r["ts"] = now
     write_json(p, rows)
+    return r["n"] if item is None else len(r["items"])
 
 
 def first_time(key: str) -> bool:

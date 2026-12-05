@@ -4,7 +4,10 @@ SessionStart: says the check is on, and where the plan's windows stand.
 PreToolUse on Agent / Task: estimates the subagent (POST /v1/spend/estimate) and, on a fixed plan,
 turns it into a share of the five-hour window with the USD per % learned on this machine; asks
 before the window (with subagents just started) would pass VERNIER_LIMIT_ASK_AT. On pay per token,
-the same against VERNIER_SPEND_CAP_USD.
+the same against VERNIER_SPEND_CAP_USD. It also asks before every subagent while the weekly window
+is past the mark, and after every VERNIER_LIMIT_SUBAGENTS_PER_PROMPT subagents from one prompt.
+PreToolUse inside a subagent: counts its tool calls and asks past VERNIER_LIMIT_SUBAGENT_CALLS
+(where no question can be shown, the subagent is told to stop and return what it has).
 PreToolUse on any tool: asks once when a window passes the mark (and at 95% and 100%), with the
 pace. Past 100% of a window, a plan with extra usage bills every request (Claude Code does not
 say whether the plan has it), so every subagent is asked about in USD at list price.
@@ -30,11 +33,52 @@ SUBAGENT_TOOLS = ("Agent", "Task")
 # permission modes where a hook's "ask" may never reach the person (auto: settled with no prompt
 # on a Mac, Dec 4, from its transcript)
 NO_QUESTIONS = ("auto", "bypassPermissions", "dontAsk")
-CALL = {"session_id": "unknown", "call": "", "mode": ""}  # the tool call being checked (main)
+CALL = {"session_id": "unknown", "call": "", "mode": "", "prompt_id": None}  # the tool call being checked (main)
 
 
 def ask_at() -> float:
     return v.env_float("VERNIER_LIMIT_ASK_AT", 80)
+
+
+def per_prompt() -> int:
+    """Subagents one prompt may start before the check asks (then again at each further as many)."""
+    return int(v.env_float("VERNIER_LIMIT_SUBAGENTS_PER_PROMPT", 5))
+
+
+def calls_limit() -> int:
+    """Tool calls one subagent may make before the check asks (then again at each further as many)."""
+    return int(v.env_float("VERNIER_LIMIT_SUBAGENT_CALLS", 100))
+
+
+def past_step(n: int, limit: int) -> bool:
+    """True at limit+1, 2*limit+1, ...: the first call past the limit and each further limit."""
+    return limit > 0 and n > limit and (n - 1) % limit == 0
+
+
+def subagent_calls(inp: dict) -> dict | None:
+    """A tool call made inside a subagent: count it, and past VERNIER_LIMIT_SUBAGENT_CALLS ask
+    whether it may go on. A subagent cannot put a question to the person, so in a mode that may
+    not show questions it is told to stop and return what it has."""
+    limit = calls_limit()
+    sid = inp.get("session_id") or "unknown"
+    n = v.tally("calls", f"{sid}:{inp['agent_id']}")
+    if not past_step(n, limit):
+        return None
+    who = inp.get("agent_type") or "subagent"
+    msg = f"the {who} subagent has made {n - 1} tool calls (limit {limit} per subagent)."
+    v.log({"event": "subagent_calls", "session_id": sid, "agent_type": who, "calls": n - 1})
+    if enforce() and CALL["mode"] in NO_QUESTIONS:
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"Vernier spend check: {msg} Stop here: make no more tool calls, and return "
+                    "what you have found so far with a short note of what is left undone."
+                ),
+            }
+        }
+    return say(msg + " Let it go on?", ask=True)
 
 
 def enforce() -> bool:
@@ -47,10 +91,10 @@ def say(msg: str, ask: bool) -> dict | None:
     mode that may not show questions, the call is held: denied with the question for Claude to put
     to the person; the same call again within 10 minutes goes through."""
     if ask and enforce() and CALL["mode"] in NO_QUESTIONS:
-        if v.held_before(CALL["session_id"], CALL["call"]):
+        if v.held_before(CALL["session_id"], CALL["call"], CALL["prompt_id"]):
             v.log({"event": "held_retry_allowed", "session_id": CALL["session_id"]})
             return {"systemMessage": f"Vernier spend check: you said yes. {msg}"}
-        v.hold(CALL["session_id"], CALL["call"])
+        v.hold(CALL["session_id"], CALL["call"], CALL["prompt_id"])
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -59,7 +103,8 @@ def say(msg: str, ask: bool) -> dict | None:
                     f"Vernier spend check, held for the person's answer: {msg} "
                     "Ask the person this question in the chat now and wait for their answer. "
                     "If they say yes, make exactly the same call again within 10 minutes and it "
-                    "goes through; if they say no, do not make it."
+                    "goes through (only after their answer: made again before it, it stays "
+                    "held); if they say no, do not make it."
                 ),
             }
         }
@@ -93,9 +138,8 @@ def session_start(inp: dict) -> dict | None:
         parts.append(f"spend cap USD {float(cap):.2f}")
     else:
         parts.append("window not seen yet (the status line reports it after the first answer)")
-    rate, n = v.usd_per_pct(v.samples())
+    rate, src = v.known_rate()
     if rate:
-        src = "set by hand" if n < 0 else f"learned from {n} session(s)"
         parts.append(f"1% of the window ~ USD {rate:.2f} list price ({src})")
     else:
         parts.append("still learning what 1% of your window costs")
@@ -117,7 +161,7 @@ def finish_line(w: dict, g: dict, sid: str) -> str:
     reset = f"resets {v.when(w['resets_at'])}" + (f", in {mins:.0f} min" if mins and mins > 0 else "")
     head = f"Five-hour window at {w['pct']:.0f}%, {left:.0f}% left ({reset})."
     work = v.in_flight(sid, g.get("cost_usd", 0.0))
-    rate, _ = v.usd_per_pct(v.samples())
+    rate, _ = v.known_rate()
     pace = v.pace_pct_per_min(v.samples(), sid)
     tail = ""
     if pace and pace > 0:
@@ -186,6 +230,10 @@ def cap_marks(inp: dict, g: dict) -> dict | None:
     return None
 
 
+def windows_of(g: dict | None) -> dict:
+    return (g or {}).get("windows") or {}
+
+
 def subagent(inp: dict, g: dict | None) -> dict | None:
     sid = inp.get("session_id") or "unknown"
     ti = inp.get("tool_input") or {}
@@ -212,6 +260,16 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     usd = mine["usd"]
     alt = est["parts"][1] if cheaper and est["parts"][1].get("priced") else None
     earlier = v.pending(sid, {"usd": usd["expected"], "name": part["name"]})
+    fan_n = v.tally("prompts", f"{sid}:{inp.get('prompt_id') or ''}", CALL["call"])
+    fan = past_step(fan_n, per_prompt())
+    fan_msg = (
+        f" This is subagent {fan_n} from this one prompt (asks after every {per_prompt()})."
+        if fan
+        else ""
+    )
+    sd = windows_of(g).get("seven_day")
+    week = bool(sd) and ask_at() <= sd["pct"] < 100
+    week_msg = f" The weekly window is at {sd['pct']:.0f}% (resets {v.when(sd['resets_at'])})." if week else ""
     v.start_work(sid, part["name"], usd, (g or {}).get("cost_usd", 0.0))
     earlier_usd = sum(r["usd"] for r in earlier)
     who = f"{part['name']} on {model}"
@@ -234,13 +292,15 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
 
     if plan == "fixed" and windows.get("five_hour"):
         fh = windows["five_hour"]
-        rate, n = v.usd_per_pct(v.samples())
+        rate = v.keep_rate(est.get("window"))
         if not rate:
             v.log({**event, "learning": True})
+            ask = fan or week
             return say(
                 f"{who}: about USD {usd['expected']:.2f} list price ({usd['low']:.2f} to {usd['high']:.2f}). "
-                f"Still learning what 1% of your window costs, so no share of it yet.",
-                ask=False,
+                f"Still learning what 1% of your window costs, so no share of it yet."
+                + week_msg + fan_msg + (" Run it?" if ask else ""),
+                ask=ask,
             )
         pr = v.pct_range(usd, rate)
         before = fh["pct"] + earlier_usd / rate
@@ -258,9 +318,9 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
         )
         if alt:
             msg += f" On {alt['model'].split('/', 1)[1]}: about {alt['usd']['expected'] / rate:.0f}%."
-        ask = after > ask_at()
-        v.log({**event, "pct_before": before, "pct_after": after, "asked": ask})
-        return say(msg + (" Run it?" if ask else ""), ask=ask)
+        ask = after > ask_at() or week or fan
+        v.log({**event, "pct_before": before, "pct_after": after, "asked": ask, "fan_out": fan_n})
+        return say(msg + week_msg + fan_msg + (" Run it?" if ask else ""), ask=ask)
 
     cap = v.env_float("VERNIER_SPEND_CAP_USD", 0)
     spent = (g or {}).get("cost_usd", 0.0) + earlier_usd
@@ -272,9 +332,9 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     )
     if alt:
         msg += f" On {alt['model'].split('/', 1)[1]}: about USD {alt['usd']['expected']:.2f}."
-    ask = bool(cap) and after > cap
-    v.log({**event, "usd_before": spent, "usd_after": after, "asked": ask})
-    return say(msg + (" Run it?" if ask else ""), ask=ask)
+    ask = (bool(cap) and after > cap) or week or fan
+    v.log({**event, "usd_before": spent, "usd_after": after, "asked": ask, "fan_out": fan_n})
+    return say(msg + week_msg + fan_msg + (" Run it?" if ask else ""), ask=ask)
 
 
 def main() -> int:
@@ -296,8 +356,9 @@ def main() -> int:
                 session_id=sid,
                 call=hashlib.sha256(call.encode()).hexdigest()[:16],
                 mode=inp.get("permission_mode") or "",
+                prompt_id=inp.get("prompt_id"),
             )
-            note = None
+            note = out = None
             if v.first_time(f"statusline:{sid}") and v.ensure_statusline() == "added":
                 # installed mid-session: no start hook ran, so the first tool call turns it on
                 v.log({"event": "statusline_added", "session_id": sid})
@@ -306,7 +367,9 @@ def main() -> int:
                     "after the next answer."
                 )
             g = v.gauge(inp.get("session_id"))
-            if inp.get("tool_name") in SUBAGENT_TOOLS:
+            if inp.get("agent_id"):  # a tool call made inside a subagent
+                out = subagent_calls(inp)
+            if out is None and inp.get("tool_name") in SUBAGENT_TOOLS:
                 out = subagent(inp, g)
                 decision = ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
                 if decision == "deny":  # held: it did not start
@@ -314,9 +377,9 @@ def main() -> int:
                     name = str(ti.get("subagent_type") or ti.get("description") or "subagent")[:100]
                     v.stop_work(sid, name)
                     v.unpend(sid, name)
-            elif g and g.get("windows"):
+            elif out is None and g and g.get("windows"):
                 out = window_marks(inp, g)
-            elif g:
+            elif out is None and g:
                 out = cap_marks(inp, g)
             if note:
                 out = out or {}

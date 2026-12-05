@@ -24,6 +24,13 @@ Before a subagent starts, what it will use:
   `VERNIER_LIMIT_ASK_AT` (default 80%), counting subagents started just before it (a fan-out);
 - **on pay per token**: USD against `VERNIER_SPEND_CAP_USD`.
 
+It also asks before every subagent while the weekly window is past the mark, and when one prompt
+has started more than `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` subagents (default 5; again after each
+further 5). Inside a subagent it counts tool calls: past `VERNIER_LIMIT_SUBAGENT_CALLS` (default
+100) it asks whether the subagent may go on; where no question can be shown (auto, bypass) the
+subagent is told to stop and return what it has. On the maintainers' 101 recorded subagent runs,
+none went past 100 steps.
+
 Past 100% of a window, a plan with extra usage bills every request to it (Claude Code does not
 say whether yours has it): it says so once, and asks about every subagent in USD at list price.
 
@@ -34,24 +41,23 @@ the share of the window still to go against what is left, the reset time and the
 
 How it knows: the status line script saves the plan's window percentages and the session's
 list-price USD (Claude Code gives them to the status line, not to hooks); the subagent's USD comes
-from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this machine from how
-the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
-learned, it shows USD only.
+from `POST /v1/spend/estimate`, and so does what 1% of your window costs: with each estimate the
+plugin sends, per session on this machine, how many points the window moved and what the session
+spent over the same readings (two numbers each; or the rate you set with `VERNIER_USD_PER_PCT`).
+Until the API has learned the rate, it shows USD only.
 
-How many steps a subagent will take is forecast from its task: longer task prompts take more
-steps, and an Explore task's thoroughness ("quick", "medium", "very thorough") decides which earlier
-runs it is compared with. The fit comes from this machine's own earlier subagent runs of the same
-type and thoroughness (read once from Claude Code's transcripts and kept in `history.json`, numbers
-only), and until there are five of them from a built-in fit. On 98 recorded subagent runs from 18
-of the maintainers' sessions, each forecast only from what was known before it started, 63% of
-forecasts were within 2 times of what the run cost (plugin 0.5.0, with a fixed 25 steps: 27%).
-The window rate is taken from the session that measured it best: other machines on the same account
-move the window too, so a session's own spend per point can only understate it.
-
+How many steps a subagent will take, and so what it costs, is forecast by the Vernier API. The
+plugin sends what is known before the subagent starts: its type and model, the length of its task
+prompt in characters (never the text), the thoroughness the prompt states ("quick", "medium",
+"very thorough"), and a summary of this machine's earlier runs of the same kind (how many, their
+median steps, first request size and output per step, read once from Claude Code's transcripts
+and kept in `history.json`, numbers only). How well the forecast does is measured and published
+with the API, not here.
 Enforce is the default. In default mode Claude Code shows the question. In auto
 mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
 bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
-question, asks you in the chat, and the same call made again within 10 minutes goes through.
+question, asks you in the chat, and the same call made again within 10 minutes, after your answer,
+goes through. Made again before anyone answered (an unattended run), it stays held.
 `mode: shadow` shows what it would ask as a note and never stops a tool. A broken check never stops
 a tool.
 
@@ -61,14 +67,17 @@ a tool.
 | `VERNIER_MODE` | `enforce` | `shadow` for notes only |
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
-| `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | learned | fix a subagent's expected steps and its long run |
-| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | learned | a subagent's first request (system prompt and tools) before its task, and its output per step |
-| `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the forecast learns from |
-| `VERNIER_USD_PER_PCT` | learned | list-price USD per 1% of the five-hour window |
+| `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` | `5` | subagents one prompt may start before it asks; `0`: never |
+| `VERNIER_LIMIT_SUBAGENT_CALLS` | `100` | tool calls one subagent may make before it asks; `0`: never |
+| `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | forecast | fix a subagent's expected steps and its long run |
+| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | forecast | a subagent's first request (system prompt and tools) before its task, and its output per step |
+| `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
+| `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
-Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the hooks as
+Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
+`subagent_calls`) reach the hooks as
 `CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` env var of the same meaning wins (for local tries).
 
 The status line: a plugin cannot set it, so the start hook keeps a copy of the script at

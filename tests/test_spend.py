@@ -30,7 +30,9 @@ def fake_estimate(parts, cap_usd=None):
     for p in parts:
         k = 0.2 if "sonnet" in p["model"] else 1.0
         out.append({"model": p["model"], "priced": True, "usd": {"low": 1 * k, "expected": 2 * k, "high": 8 * k}})
-    return {"parts": out}
+    w = v.window_body()  # the API's answer: the rate given, or none learned yet
+    rate = w.get("usd_per_pct")
+    return {"parts": out, "window": {"usd_per_pct": rate, "sessions": 0, "source": "given" if rate else "not yet learned"}}
 
 
 class SpendTest(unittest.TestCase):
@@ -56,27 +58,22 @@ class SpendTest(unittest.TestCase):
         return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Agent",
                 "tool_input": {"subagent_type": "Explore", "prompt": "look around", **ti}}
 
-    def test_learns_usd_per_percent_from_the_status_line(self):
+    def test_sends_each_sessions_window_move_and_spend(self):
         v.save_gauge(status("s1", 10, 1.0), now=time.time() - 60)
         v.save_gauge(status("s1", 14, 3.0))
-        rate, n = v.usd_per_pct(v.samples())
-        self.assertEqual((rate, n), (0.4, 1))  # USD 2.0 over 4 points, plus one for the rounding
+        v.save_gauge(status("s2", 99, 0.0), now=time.time() - 60)
+        v.save_gauge(status("s2", 100, 3.0))  # capped: the window stops at 100 while spend goes on
+        self.assertEqual(v.window_body(), {"segments": [{"points": 4.0, "usd": 2.0}]})
+        os.environ["VERNIER_USD_PER_PCT"] = "0.3"
+        try:
+            self.assertEqual(v.window_body(), {"usd_per_pct": 0.3})
+        finally:
+            del os.environ["VERNIER_USD_PER_PCT"]
 
-    def test_the_rate_is_the_best_measured_session_not_one_shared_with_other_machines(self):
-        rows = [
-            # other machines moved this window too: 44 points for USD 5.4
-            {"session_id": "a", "resets_at": 1, "ts": 1, "pct": 20, "cost_usd": 0.0},
-            {"session_id": "a", "resets_at": 1, "ts": 2, "pct": 64, "cost_usd": 5.4},
-            # alone: 3 points for USD 1.6
-            {"session_id": "b", "resets_at": 1, "ts": 3, "pct": 67, "cost_usd": 0.0},
-            {"session_id": "b", "resets_at": 1, "ts": 4, "pct": 70, "cost_usd": 1.6},
-            # capped: the window stops at 100 while the spend goes on
-            {"session_id": "c", "resets_at": 2, "ts": 1, "pct": 99, "cost_usd": 0.0},
-            {"session_id": "c", "resets_at": 2, "ts": 2, "pct": 100, "cost_usd": 3.0},
-        ]
-        rate, n = v.usd_per_pct(rows)
-        self.assertAlmostEqual(rate, 0.4)  # 1.6 / (3 + 1)
-        self.assertEqual(n, 2)
+    def test_keeps_the_rate_the_api_learned(self):
+        self.assertEqual(v.known_rate(), (None, ""))
+        v.keep_rate({"usd_per_pct": 0.4, "sessions": 2, "source": "learned"})
+        self.assertEqual(v.known_rate(), (0.4, "learned from 2 session(s)"))
 
     def write_run(self, n, agent_type, prompt_chars, steps, model="claude-opus-5-5", prompt=""):
         d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "p" / f"sess{n}" / "subagents"
@@ -91,30 +88,23 @@ class SpendTest(unittest.TestCase):
         t.write_text("\n".join(json.dumps(x) for x in lines))
         os.utime(t, (time.time() - 3600, time.time() - 3600))
 
-    def test_steps_come_from_the_prompt_and_this_machines_runs(self):
-        part = v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 1000}, "claude-opus-5-5")
-        self.assertEqual(part["learned_from"], 0)  # the built-in fit
-        short = part["steps"]
-        self.assertGreater(v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 3000}, "claude-opus-5-5")["steps"], short)
-        for n, (chars, steps) in enumerate([(1000, 4), (1500, 6), (2000, 8), (3000, 12), (4000, 16)]):
-            self.write_run(n, "Explore", chars, steps)
-        part = v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 2000}, "claude-opus-5-5")
-        self.assertEqual(part["learned_from"], 5)
-        self.assertTrue(7 <= part["steps"] <= 10)
-        self.assertGreaterEqual(part["max_steps"], 2 * part["steps"])
-        self.assertEqual(part["output_tokens_per_step"], 500)
-        # far outside the prompts seen here: the built-in fit, not an extrapolation
-        self.assertEqual(v.subagent_part({"subagent_type": "Explore", "prompt": "x" * 100}, "claude-opus-5-5")["learned_from"], 0)
+    def test_the_api_gets_what_is_known_not_a_forecast(self):
+        part = v.subagent_part({"subagent_type": "Explore", "prompt": "Thoroughness: medium. " + "x" * 978}, "claude-opus-5-5")
+        self.assertEqual(part["agent"], {"type": "Explore", "prompt_chars": 1000, "thoroughness": "medium", "history": {"runs": 0}})
+        self.assertNotIn("steps", part)  # the forecast is the API's
+        for n, (chars, steps) in enumerate([(1000, 4), (1500, 6), (2000, 8)]):
+            self.write_run(n, "Explore", chars, steps, prompt="medium ")
+        h = v.subagent_part({"subagent_type": "Explore", "prompt": "medium " + "x" * 2000}, "claude-opus-5-5")["agent"]["history"]
+        self.assertEqual((h["runs"], h["median_steps"], h["output_tokens_per_step"]), (3, 6, 500))
 
-    def test_history_of_another_thoroughness_is_not_used(self):
+    def test_history_of_another_thoroughness_is_not_sent(self):
         # this machine's Explore runs were "very thorough" sweeps; a "medium" map is not one of them
-        for n, chars in enumerate([1800, 2000, 2200, 2500, 3000]):
+        for n, chars in enumerate([1800, 2000, 2200]):
             self.write_run(n, "Explore", chars, 40, prompt="Thoroughness: very thorough. ")
         thorough = v.subagent_part({"subagent_type": "Explore", "prompt": "very thorough " + "x" * 2000}, "claude-opus-5-5")
         medium = v.subagent_part({"subagent_type": "Explore", "prompt": "Thoroughness: medium. " + "x" * 1000}, "claude-opus-5-5")
-        self.assertEqual(thorough["learned_from"], 5)
-        self.assertEqual(medium["learned_from"], 0)
-        self.assertLess(medium["steps"], 15)
+        self.assertEqual(thorough["agent"]["history"]["runs"], 3)
+        self.assertEqual(medium["agent"]["history"], {"runs": 0})
 
     def test_a_held_call_made_again_is_not_counted_twice(self):
         v.save_gauge(status("s1", 75, 0.2))  # USD 2 at 0.25 per point: 75% -> 83%, past the mark
@@ -153,6 +143,42 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(d["permissionDecision"], "ask")
         self.assertIn("about 20% of your five-hour window", d["permissionDecisionReason"])
         self.assertIn("On claude-sonnet-5-5: about 4%", d["permissionDecisionReason"])
+
+    def test_many_subagents_from_one_prompt_ask_after_the_limit(self):
+        os.environ.update(VERNIER_USD_PER_PCT="10")  # each subagent well under 1% of the window
+        v.save_gauge(status("s1", 10, 1.0))
+        outs = []
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            for i in range(11):
+                inp = {**self.agent(prompt=f"task {i}"), "prompt_id": "p1"}
+                outs.append(self.run_hook(inp))
+        asked = [i + 1 for i, o in enumerate(outs) if "hookSpecificOutput" in (o or {})]
+        self.assertEqual(asked, [6, 11])
+        self.assertIn("subagent 6 from this one prompt", outs[5]["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_the_weekly_window_past_the_mark_asks_before_every_subagent(self):
+        os.environ.update(VERNIER_USD_PER_PCT="10")
+        st = status("s1", 10, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 92, "resets_at": 2_000_100_000}
+        v.save_gauge(st)
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent())
+        d = out["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "ask")
+        self.assertIn("weekly window is at 92%", d["permissionDecisionReason"])
+
+    def test_a_subagent_past_its_tool_call_limit_is_asked_or_told_to_stop(self):
+        os.environ.update(VERNIER_LIMIT_SUBAGENT_CALLS="3")
+        call = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Read",
+                "tool_input": {"file_path": "a"}, "agent_id": "a1", "agent_type": "Explore"}
+        outs = [self.run_hook(call) for _ in range(4)]
+        self.assertFalse([o for o in outs[:3] if "hookSpecificOutput" in (o or {})])
+        self.assertEqual(outs[3]["hookSpecificOutput"]["permissionDecision"], "ask")
+        held = {**call, "agent_id": "a2", "permission_mode": "bypassPermissions"}
+        outs = [self.run_hook(held) for _ in range(4)]
+        d = outs[3]["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "deny")
+        self.assertIn("return what you have found so far", d["permissionDecisionReason"])
 
     def test_shadow_mode_never_asks(self):
         os.environ.update(VERNIER_MODE="shadow", VERNIER_USD_PER_PCT="0.1")
@@ -237,6 +263,18 @@ class SpendTest(unittest.TestCase):
         self.assertIn("you said yes", again["systemMessage"])
         running = [r for r in json.loads((Path(self.tmp.name) / "work.json").read_text()) if not r["done"]]
         self.assertEqual(len(running), 1, "the held call is not counted as running")
+
+    def test_a_held_call_goes_through_only_after_the_person_wrote(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        inp = {**self.agent(), "permission_mode": "bypassPermissions", "prompt_id": "p1"}
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            held = self.run_hook(inp)
+            unattended = self.run_hook(inp)  # made again with no answer in between
+            answered = self.run_hook({**inp, "prompt_id": "p2"})
+        self.assertEqual(held["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(unattended["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertNotIn("hookSpecificOutput", answered)
 
     def test_default_mode_asks_auto_mode_holds(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")
