@@ -9,10 +9,11 @@ PreToolUse on any tool: asks once when a window passes the mark (and at 95% and 
 pace. Past 100% of a window, a plan with extra usage bills every request (Claude Code does not
 say whether the plan has it), so every subagent is asked about in USD at list price.
 
-Enforce (the default) asks; VERNIER_MODE=shadow only notes. Claude Code shows the ask in default
-and auto mode (checked Dec 4, v2.1.336, also with an "allow Agent" rule). In bypassPermissions and
-dontAsk, which show no prompts by design (not tested), the call is held instead (denied with the
-question): Claude asks in the chat, and the same call made again within 10 minutes goes through. A broken check never stops a tool: the spend check fails open.
+Enforce (the default) asks; VERNIER_MODE=shadow only notes. In default mode Claude Code shows the
+ask. In auto mode it may not: on one Mac (Dec 4, v2.1.337) six asks were settled with no prompt,
+while a Linux machine on the same version showed them. So in auto, bypassPermissions and dontAsk
+the call is held instead (denied with the question): Claude asks in the chat, and the same call
+made again within 10 minutes goes through. A broken check never stops a tool: the spend check fails open.
 """
 
 import hashlib
@@ -26,9 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vernier_spend as v  # noqa: E402
 
 SUBAGENT_TOOLS = ("Agent", "Task")
-# permission modes that show no prompts, so a hook's "ask" may never reach the person (auto mode
-# does show it: checked Dec 4)
-NO_QUESTIONS = ("bypassPermissions", "dontAsk")
+# permission modes where a hook's "ask" may never reach the person (auto: settled with no prompt
+# on a Mac, Dec 4, from its transcript)
+NO_QUESTIONS = ("auto", "bypassPermissions", "dontAsk")
 CALL = {"session_id": "unknown", "call": "", "mode": ""}  # the tool call being checked (main)
 
 

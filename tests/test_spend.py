@@ -164,13 +164,13 @@ class SpendTest(unittest.TestCase):
         running = [r for r in json.loads((Path(self.tmp.name) / "work.json").read_text()) if not r["done"]]
         self.assertEqual(len(running), 1, "the held call is not counted as running")
 
-    def test_default_and_auto_mode_ask(self):
+    def test_default_mode_asks_auto_mode_holds(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))
-        for mode in ("default", "auto"):
+        for mode, want in (("default", "ask"), ("auto", "deny")):
             with mock.patch.object(v, "api_estimate", fake_estimate):
                 out = self.run_hook({**self.agent(session=mode), "permission_mode": mode})
-            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", mode)
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], want, mode)
 
     def test_past_100_percent_every_subagent_is_asked_in_usd(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")

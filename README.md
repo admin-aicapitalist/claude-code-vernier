@@ -38,8 +38,9 @@ from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this 
 the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
 learned, it shows USD only.
 
-Enforce is the default (Andriy, Dec 4): it asks, in default and auto mode alike. In
-bypassPermissions and dontAsk, which show no prompts, the call is held instead: Claude gets the
+Enforce is the default (Andriy, Dec 4). In default mode Claude Code shows the question. In auto
+mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
+bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
 question, asks you in the chat, and the same call made again within 10 minutes goes through. `mode: shadow` shows what it would ask as a note and never stops a tool. A broken check
 never stops a tool.
 
