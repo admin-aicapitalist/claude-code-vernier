@@ -32,7 +32,10 @@ def main() -> int:
         if w:
             bits.append(f"{label} {w['pct']:.0f}%" + (f" (resets {v.when(w['resets_at'])})" if key == "five_hour" else ""))
     bits.append(f"USD {g['cost_usd']:.2f} list")
-    rate, n = v.usd_per_pct(v.samples())
+    try:
+        rate, _ = v.known_rate()  # what 1% of the window costs, as the API last said
+    except Exception:  # a broken part never blanks the line
+        rate = None
     if g["windows"]:
         bits.append(f"1% ~ USD {rate:.2f}" if rate else "learning 1%")
     print(" | ".join(bits))
