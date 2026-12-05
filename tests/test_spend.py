@@ -154,6 +154,42 @@ class SpendTest(unittest.TestCase):
         self.assertIn("about 20% of your five-hour window", d["permissionDecisionReason"])
         self.assertIn("On claude-sonnet-5-5: about 4%", d["permissionDecisionReason"])
 
+    def test_many_subagents_from_one_prompt_ask_after_the_limit(self):
+        os.environ.update(VERNIER_USD_PER_PCT="10")  # each subagent well under 1% of the window
+        v.save_gauge(status("s1", 10, 1.0))
+        outs = []
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            for i in range(11):
+                inp = {**self.agent(prompt=f"task {i}"), "prompt_id": "p1"}
+                outs.append(self.run_hook(inp))
+        asked = [i + 1 for i, o in enumerate(outs) if "hookSpecificOutput" in (o or {})]
+        self.assertEqual(asked, [6, 11])
+        self.assertIn("subagent 6 from this one prompt", outs[5]["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_the_weekly_window_past_the_mark_asks_before_every_subagent(self):
+        os.environ.update(VERNIER_USD_PER_PCT="10")
+        st = status("s1", 10, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 92, "resets_at": 2_000_100_000}
+        v.save_gauge(st)
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent())
+        d = out["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "ask")
+        self.assertIn("weekly window is at 92%", d["permissionDecisionReason"])
+
+    def test_a_subagent_past_its_tool_call_limit_is_asked_or_told_to_stop(self):
+        os.environ.update(VERNIER_LIMIT_SUBAGENT_CALLS="3")
+        call = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Read",
+                "tool_input": {"file_path": "a"}, "agent_id": "a1", "agent_type": "Explore"}
+        outs = [self.run_hook(call) for _ in range(4)]
+        self.assertFalse([o for o in outs[:3] if "hookSpecificOutput" in (o or {})])
+        self.assertEqual(outs[3]["hookSpecificOutput"]["permissionDecision"], "ask")
+        held = {**call, "agent_id": "a2", "permission_mode": "bypassPermissions"}
+        outs = [self.run_hook(held) for _ in range(4)]
+        d = outs[3]["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "deny")
+        self.assertIn("return what you have found so far", d["permissionDecisionReason"])
+
     def test_shadow_mode_never_asks(self):
         os.environ.update(VERNIER_MODE="shadow", VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))
@@ -237,6 +273,18 @@ class SpendTest(unittest.TestCase):
         self.assertIn("you said yes", again["systemMessage"])
         running = [r for r in json.loads((Path(self.tmp.name) / "work.json").read_text()) if not r["done"]]
         self.assertEqual(len(running), 1, "the held call is not counted as running")
+
+    def test_a_held_call_goes_through_only_after_the_person_wrote(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        inp = {**self.agent(), "permission_mode": "bypassPermissions", "prompt_id": "p1"}
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            held = self.run_hook(inp)
+            unattended = self.run_hook(inp)  # made again with no answer in between
+            answered = self.run_hook({**inp, "prompt_id": "p2"})
+        self.assertEqual(held["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(unattended["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertNotIn("hookSpecificOutput", answered)
 
     def test_default_mode_asks_auto_mode_holds(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")

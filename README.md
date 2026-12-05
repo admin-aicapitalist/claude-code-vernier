@@ -24,6 +24,13 @@ Before a subagent starts, what it will use:
   `VERNIER_LIMIT_ASK_AT` (default 80%), counting subagents started just before it (a fan-out);
 - **on pay per token**: USD against `VERNIER_SPEND_CAP_USD`.
 
+It also asks before every subagent while the weekly window is past the mark, and when one prompt
+has started more than `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` subagents (default 5; again after each
+further 5). Inside a subagent it counts tool calls: past `VERNIER_LIMIT_SUBAGENT_CALLS` (default
+100) it asks whether the subagent may go on; where no question can be shown (auto, bypass) the
+subagent is told to stop and return what it has. On the maintainers' 101 recorded subagent runs,
+none went past 100 steps.
+
 Past 100% of a window, a plan with extra usage bills every request to it (Claude Code does not
 say whether yours has it): it says so once, and asks about every subagent in USD at list price.
 
@@ -51,7 +58,8 @@ move the window too, so a session's own spend per point can only understate it.
 Enforce is the default. In default mode Claude Code shows the question. In auto
 mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
 bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
-question, asks you in the chat, and the same call made again within 10 minutes goes through.
+question, asks you in the chat, and the same call made again within 10 minutes, after your answer,
+goes through. Made again before anyone answered (an unattended run), it stays held.
 `mode: shadow` shows what it would ask as a note and never stops a tool. A broken check never stops
 a tool.
 
@@ -61,6 +69,8 @@ a tool.
 | `VERNIER_MODE` | `enforce` | `shadow` for notes only |
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
+| `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` | `5` | subagents one prompt may start before it asks; `0`: never |
+| `VERNIER_LIMIT_SUBAGENT_CALLS` | `100` | tool calls one subagent may make before it asks; `0`: never |
 | `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | learned | fix a subagent's expected steps and its long run |
 | `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | learned | a subagent's first request (system prompt and tools) before its task, and its output per step |
 | `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the forecast learns from |
@@ -68,7 +78,8 @@ a tool.
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
-Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the hooks as
+Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
+`subagent_calls`) reach the hooks as
 `CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` env var of the same meaning wins (for local tries).
 
 The status line: a plugin cannot set it, so the start hook keeps a copy of the script at

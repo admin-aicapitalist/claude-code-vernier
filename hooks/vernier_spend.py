@@ -39,6 +39,8 @@ OPTIONS = {
     "VERNIER_API_URL": "API_URL",
     "VERNIER_MODE": "MODE",
     "VERNIER_LIMIT_ASK_AT": "ASK_AT",
+    "VERNIER_LIMIT_SUBAGENTS_PER_PROMPT": "SUBAGENTS_PER_PROMPT",
+    "VERNIER_LIMIT_SUBAGENT_CALLS": "SUBAGENT_CALLS",
 }
 DEFAULTS = {"VERNIER_API_URL": "https://vernier-api-4sut5e5a6q-ez.a.run.app", "VERNIER_MODE": "enforce"}
 
@@ -559,26 +561,47 @@ def unpend(session_id: str, name: str) -> None:
 RETRY_S = 600  # a call held in auto mode goes through when it is made again within this
 
 
-def held_before(session_id: str, call: str) -> bool:
-    """True when this exact call was held (denied with a question) in the last RETRY_S seconds:
-    the person was asked in the chat and said yes. Each hold lets one retry through."""
-    p = state_dir() / "held.json"
+def held_rows(now: float) -> dict:
+    rows = read_json(state_dir() / "held.json", {})
+    return {k: r for k, r in rows.items() if isinstance(r, dict) and now - r["ts"] <= RETRY_S}
+
+
+def held_before(session_id: str, call: str, prompt_id: str | None = None) -> bool:
+    """True when this exact call was held (denied with a question) in the last RETRY_S seconds and
+    the person has written since (a new prompt id: their answer). Made again with no message from
+    the person in between, as in an unattended run, it stays held. Each hold lets one retry through."""
     now = time.time()
-    rows = {k: t for k, t in read_json(p, {}).items() if now - t <= RETRY_S}
+    rows = held_rows(now)
     key = f"{session_id}:{call}"
-    found = key in rows
+    r = rows.get(key)
+    found = bool(r) and (not prompt_id or not r.get("prompt") or r["prompt"] != prompt_id)
     if found:
         rows.pop(key)
-    write_json(p, rows)
+        write_json(state_dir() / "held.json", rows)
     return found
 
 
-def hold(session_id: str, call: str) -> None:
-    p = state_dir() / "held.json"
+def hold(session_id: str, call: str, prompt_id: str | None = None) -> None:
     now = time.time()
-    rows = {k: t for k, t in read_json(p, {}).items() if now - t <= RETRY_S}
-    rows[f"{session_id}:{call}"] = now
+    rows = held_rows(now)
+    rows[f"{session_id}:{call}"] = {"ts": now, "prompt": prompt_id}
+    write_json(state_dir() / "held.json", rows)
+
+
+def tally(name: str, key: str, item: str | None = None, keep_s: float = 7 * 86400) -> int:
+    """How many distinct items were seen under `key` (an item seen again counts once: a held call
+    made again after the person's yes is the same call); without an item, a plain counter."""
+    p = state_dir() / f"{name}.json"
+    now = time.time()
+    rows = {k: r for k, r in read_json(p, {}).items() if now - r["ts"] <= keep_s}
+    r = rows.setdefault(key, {"ts": now, "items": [], "n": 0})
+    if item is None:
+        r["n"] += 1
+    elif item not in r["items"]:
+        r["items"].append(item)
+    r["ts"] = now
     write_json(p, rows)
+    return r["n"] if item is None else len(r["items"])
 
 
 def first_time(key: str) -> bool:
