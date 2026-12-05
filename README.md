@@ -4,7 +4,7 @@ The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernie
 
 ## Install (Claude Code)
 
-Get a free key at the sign-up page, then in a Claude Code session:
+Get a free key at the [sign-up page](https://vernier-api-4sut5e5a6q-ez.a.run.app/signup), then in a Claude Code session:
 
 ```
 /plugin marketplace add admin-aicapitalist/claude-code-vernier
@@ -38,11 +38,12 @@ from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this 
 the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
 learned, it shows USD only.
 
-Enforce is the default (Andriy, Dec 4). In default mode Claude Code shows the question. In auto
+Enforce is the default. In default mode Claude Code shows the question. In auto
 mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
 bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
-question, asks you in the chat, and the same call made again within 10 minutes goes through. `mode: shadow` shows what it would ask as a note and never stops a tool. A broken check
-never stops a tool.
+question, asks you in the chat, and the same call made again within 10 minutes goes through.
+`mode: shadow` shows what it would ask as a note and never stops a tool. A broken check never stops
+a tool.
 
 | Setting | Default | |
 |---|---|---|
@@ -51,7 +52,9 @@ never stops a tool.
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
 | `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | `25`, `100` | a subagent's expected steps and its long run (not yet fitted) |
+| `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | `12000`, `600` | a subagent's prompt before its task, and its output per step |
 | `VERNIER_USD_PER_PCT` | learned | list-price USD per 1% of the five-hour window |
+| `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples and `log.jsonl` of every decision |
 
 Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`) reach the hooks as
@@ -77,8 +80,8 @@ server (`mcp/vernier_mcp.py`, standard library only) answers with your key:
 
 ## Try it locally
 
-`dev/try-local.sh` runs the Vernier API from the spend check's branch on this machine with today's
-prices and opens a fresh Claude Code session with the plugin and the status line, without touching
+`dev/try-local.sh` runs the Vernier API from a local checkout (`VERNIER_API_REPO`) on this machine
+with today's prices and opens a fresh Claude Code session with the plugin and the status line, without touching
 your settings. The API stops when Claude Code exits.
 
 ```

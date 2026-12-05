@@ -104,7 +104,7 @@ def statusline_set() -> bool:
 
 
 def ensure_statusline() -> str:
-    """Turn on Vernier's status line when the person has none (Andriy, Dec 4: no setup step).
+    """Turn on Vernier's status line when the person has none (the founder, Dec 4: no setup step).
     "added" (just now), "ours" (already Vernier's: its script refreshed), "other" (someone else's,
     left alone; /vernier:setup asks before replacing it), or "error" (settings not readable)."""
     path = settings_path()
