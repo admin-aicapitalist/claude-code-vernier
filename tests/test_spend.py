@@ -70,6 +70,23 @@ class SpendTest(unittest.TestCase):
         finally:
             del os.environ["VERNIER_USD_PER_PCT"]
 
+    def test_the_status_line_prints(self):
+        import subprocess
+        st = status("s1", 12, 1.0)
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
+            input=json.dumps(st), capture_output=True, text=True, env=os.environ, timeout=20,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("5h 12%", out.stdout)
+        self.assertIn("learning 1%", out.stdout)
+        v.keep_rate({"usd_per_pct": 0.4, "sessions": 2, "source": "learned"})
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
+            input=json.dumps(st), capture_output=True, text=True, env=os.environ, timeout=20,
+        )
+        self.assertIn("1% ~ USD 0.40", out.stdout)
+
     def test_keeps_the_rate_the_api_learned(self):
         self.assertEqual(v.known_rate(), (None, ""))
         v.keep_rate({"usd_per_pct": 0.4, "sessions": 2, "source": "learned"})
