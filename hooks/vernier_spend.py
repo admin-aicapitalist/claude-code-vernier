@@ -248,8 +248,8 @@ PRIOR_SIZES = {"Explore": (16300, 570), "general-purpose": (30800, 1750), "*": (
 HISTORY_LAST = 50  # the most recent runs of a kind count
 HISTORY_READ_PER_CALL = 200  # transcripts read in one hook call; the rest on the next
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-# Explore prompts say how thorough to be; it predicts steps better than the prompt's length
-# (maintainers' runs: "quick" 2 steps, "medium" 5 to 15, "very thorough" 9 to 70)
+# Explore prompts say how thorough to be; runs are compared with runs of the same level
+# (on the founder's runs: "quick" 2 steps, "medium" 5 to 15, "very thorough" 9 to 70)
 THOROUGHNESS = re.compile(r"\b(very thorough|medium|quick)\b", re.I)
 
 

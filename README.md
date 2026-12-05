@@ -43,7 +43,7 @@ steps, and an Explore task's thoroughness ("quick", "medium", "very thorough") d
 runs it is compared with. The fit comes from this machine's own earlier subagent runs of the same
 type and thoroughness (read once from Claude Code's transcripts and kept in `history.json`, numbers
 only), and until there are five of them from a built-in fit. On 98 recorded subagent runs from 18
-of the maintainers' sessions, each forecast only from what was known before it started, 62% of
+of the maintainers' sessions, each forecast only from what was known before it started, 63% of
 forecasts were within 2 times of what the run cost (plugin 0.5.0, with a fixed 25 steps: 27%).
 The window rate is taken from the session that measured it best: other machines on the same account
 move the window too, so a session's own spend per point can only understate it.
