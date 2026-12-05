@@ -33,7 +33,7 @@ SUBAGENT_TOOLS = ("Agent", "Task")
 # permission modes where a hook's "ask" may never reach the person (auto: settled with no prompt
 # on a Mac, Dec 4, from its transcript)
 NO_QUESTIONS = ("auto", "bypassPermissions", "dontAsk")
-CALL = {"session_id": "unknown", "call": "", "mode": "", "prompt_id": None}  # the tool call being checked (main)
+CALL = {"session_id": "unknown", "call": "", "mode": "", "prompt_id": None, "transcript": None}  # the tool call being checked (main)
 
 
 def ask_at() -> float:
@@ -91,7 +91,7 @@ def say(msg: str, ask: bool) -> dict | None:
     mode that may not show questions, the call is held: denied with the question for Claude to put
     to the person; the same call again within 10 minutes goes through."""
     if ask and enforce() and CALL["mode"] in NO_QUESTIONS:
-        if v.held_before(CALL["session_id"], CALL["call"], CALL["prompt_id"]):
+        if v.held_before(CALL["session_id"], CALL["call"], CALL["prompt_id"], CALL["transcript"]):
             v.log({"event": "held_retry_allowed", "session_id": CALL["session_id"]})
             return {"systemMessage": f"Vernier spend check: you said yes. {msg}"}
         v.hold(CALL["session_id"], CALL["call"], CALL["prompt_id"])
@@ -357,6 +357,7 @@ def main() -> int:
                 call=hashlib.sha256(call.encode()).hexdigest()[:16],
                 mode=inp.get("permission_mode") or "",
                 prompt_id=inp.get("prompt_id"),
+                transcript=inp.get("transcript_path"),
             )
             note = out = None
             if v.first_time(f"statusline:{sid}") and v.ensure_statusline() == "added":

@@ -1,6 +1,6 @@
 {
   "name": "vernier",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Vernier checks for Claude Code. Spend check: before a subagent starts, what it will use of your plan's five-hour window (or of your spend cap), asked before it runs you out. Ask Claude for your Vernier numbers: plan use, verdicts, spend check history.",
   "author": {
     "name": "Vernier"
