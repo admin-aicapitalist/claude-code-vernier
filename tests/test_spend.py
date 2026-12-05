@@ -36,7 +36,8 @@ def fake_estimate(parts, cap_usd=None):
 class SpendTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.env = mock.patch.dict(os.environ, {"VERNIER_STATE_DIR": self.tmp.name}, clear=False)
+        env = {"VERNIER_STATE_DIR": self.tmp.name, "CLAUDE_CONFIG_DIR": self.tmp.name + "/cc"}
+        self.env = mock.patch.dict(os.environ, env, clear=False)
         self.env.start()
         for k in ("VERNIER_MODE", "VERNIER_USD_PER_PCT", "VERNIER_SPEND_CAP_USD", "VERNIER_LIMIT_ASK_AT"):
             os.environ.pop(k, None)
@@ -147,6 +148,46 @@ class SpendTest(unittest.TestCase):
         finally:
             for k in ("CLAUDE_PLUGIN_OPTION_API_KEY", "CLAUDE_PLUGIN_OPTION_ASK_AT"):
                 os.environ.pop(k, None)
+
+    def test_bypass_mode_holds_the_call_and_lets_the_same_call_through_once(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        inp = {**self.agent(), "permission_mode": "bypassPermissions"}
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            held = self.run_hook(inp)
+            again = self.run_hook(inp)
+        d = held["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "deny")
+        self.assertIn("Ask the person", d["permissionDecisionReason"])
+        self.assertNotIn("hookSpecificOutput", again)
+        self.assertIn("you said yes", again["systemMessage"])
+        running = [r for r in json.loads((Path(self.tmp.name) / "work.json").read_text()) if not r["done"]]
+        self.assertEqual(len(running), 1, "the held call is not counted as running")
+
+    def test_default_mode_asks_auto_mode_holds(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        for mode, want in (("default", "ask"), ("auto", "deny")):
+            with mock.patch.object(v, "api_estimate", fake_estimate):
+                out = self.run_hook({**self.agent(session=mode), "permission_mode": mode})
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], want, mode)
+
+    def test_past_100_percent_every_subagent_is_asked_in_usd(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 100, 1.0))
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent())
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("used up", reason)
+        self.assertIn("extra usage", reason)
+        self.assertIn("USD 2.00", reason)
+
+    def test_no_learning_sample_past_100_percent(self):
+        v.save_gauge(status("s1", 99, 1.0), now=time.time() - 60)
+        v.save_gauge(status("s1", 100, 3.0), now=time.time() - 30)
+        v.save_gauge(status("s1", 100, 9.0))
+        pcts = [json.loads(x)["pct"] for x in (Path(self.tmp.name) / "samples.jsonl").read_text().splitlines()]
+        self.assertNotIn(100.0, pcts)
 
     def test_a_broken_api_never_stops_a_tool(self):
         os.environ.update(VERNIER_MODE="enforce")

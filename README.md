@@ -24,7 +24,10 @@ Before a subagent starts, what it will use:
   `VERNIER_LIMIT_ASK_AT` (default 80%), counting subagents started just before it (a fan-out);
 - **on pay per token**: USD against `VERNIER_SPEND_CAP_USD`.
 
-During a session it asks once when a window passes the mark, and again at 95%, and says whether
+Past 100% of a window, a plan with extra usage bills every request to it (Claude Code does not
+say whether yours has it): it says so once, and asks about every subagent in USD at list price.
+
+During a session it asks once when a window passes the mark, and again at 95% and 100%, and says whether
 what is running will finish: the running subagents' estimate, what was spent since they started,
 the share of the window still to go against what is left, the reset time and the current pace
 (a stopped subagent is seen by the SubagentStop hook).
@@ -35,8 +38,11 @@ from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this 
 the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
 learned, it shows USD only.
 
-Enforce is the default (Andriy, Dec 4): it asks. `mode: shadow` shows what it would ask as a note and
-never stops a tool. A broken check never stops a tool.
+Enforce is the default (Andriy, Dec 4). In default mode Claude Code shows the question. In auto
+mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
+bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
+question, asks you in the chat, and the same call made again within 10 minutes goes through. `mode: shadow` shows what it would ask as a note and never stops a tool. A broken check
+never stops a tool.
 
 | Setting | Default | |
 |---|---|---|

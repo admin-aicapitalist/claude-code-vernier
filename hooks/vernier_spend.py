@@ -155,6 +155,8 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
         },
     }
     g["plan"] = "fixed" if g["windows"] else "tokens"
+    # what Claude Code sent besides the windows we read (extra usage fields, if it ever sends any)
+    g["rate_limit_keys"] = sorted(rl)
     d = state_dir()
     sid = g["session_id"] or "unknown"
     old = read_json(d / f"gauge-{sid}.json", {})
@@ -162,7 +164,9 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
     write_json(d / "gauge-last.json", g)
     fh = g["windows"].get("five_hour")
     ofh = (old.get("windows") or {}).get("five_hour")
-    if fh and (not ofh or ofh["pct"] != fh["pct"] or old.get("cost_usd") != g["cost_usd"]):
+    # past 100% the window stops moving while the spend goes on (extra usage): no sample then
+    moved = fh and (not ofh or ofh["pct"] != fh["pct"] or old.get("cost_usd") != g["cost_usd"])
+    if moved and fh["pct"] < 100:
         with open(d / "samples.jsonl", "a") as f:
             f.write(
                 json.dumps(
@@ -360,6 +364,31 @@ def pending(session_id: str, add: dict | None = None) -> list[dict]:
         rows.append({"ts": now, "session_id": session_id, **add})
     write_json(p, rows)
     return mine
+
+
+RETRY_S = 600  # a call held in auto mode goes through when it is made again within this
+
+
+def held_before(session_id: str, call: str) -> bool:
+    """True when this exact call was held (denied with a question) in the last RETRY_S seconds:
+    the person was asked in the chat and said yes. Each hold lets one retry through."""
+    p = state_dir() / "held.json"
+    now = time.time()
+    rows = {k: t for k, t in read_json(p, {}).items() if now - t <= RETRY_S}
+    key = f"{session_id}:{call}"
+    found = key in rows
+    if found:
+        rows.pop(key)
+    write_json(p, rows)
+    return found
+
+
+def hold(session_id: str, call: str) -> None:
+    p = state_dir() / "held.json"
+    now = time.time()
+    rows = {k: t for k, t in read_json(p, {}).items() if now - t <= RETRY_S}
+    rows[f"{session_id}:{call}"] = now
+    write_json(p, rows)
 
 
 def first_time(key: str) -> bool:
