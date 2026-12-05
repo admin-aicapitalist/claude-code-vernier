@@ -41,9 +41,10 @@ the share of the window still to go against what is left, the reset time and the
 
 How it knows: the status line script saves the plan's window percentages and the session's
 list-price USD (Claude Code gives them to the status line, not to hooks); the subagent's USD comes
-from `POST /v1/spend/estimate`; what 1% of your window costs is learned on this machine from how
-the window moved against the session's spend (or set with `VERNIER_USD_PER_PCT`). Until it has
-learned, it shows USD only.
+from `POST /v1/spend/estimate`, and so does what 1% of your window costs: with each estimate the
+plugin sends, per session on this machine, how many points the window moved and what the session
+spent over the same readings (two numbers each; or the rate you set with `VERNIER_USD_PER_PCT`).
+Until the API has learned the rate, it shows USD only.
 
 How many steps a subagent will take, and so what it costs, is forecast by the Vernier API. The
 plugin sends what is known before the subagent starts: its type and model, the length of its task
@@ -52,9 +53,6 @@ prompt in characters (never the text), the thoroughness the prompt states ("quic
 median steps, first request size and output per step, read once from Claude Code's transcripts
 and kept in `history.json`, numbers only). How well the forecast does is measured and published
 with the API, not here.
-The window rate is taken from the session that measured it best: other machines on the same account
-move the window too, so a session's own spend per point can only understate it.
-
 Enforce is the default. In default mode Claude Code shows the question. In auto
 mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
 bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
@@ -74,7 +72,7 @@ a tool.
 | `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | forecast | fix a subagent's expected steps and its long run |
 | `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | forecast | a subagent's first request (system prompt and tools) before its task, and its output per step |
 | `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
-| `VERNIER_USD_PER_PCT` | learned | list-price USD per 1% of the five-hour window |
+| `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 

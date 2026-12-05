@@ -211,29 +211,50 @@ def samples() -> list[dict]:
     return out
 
 
-def usd_per_pct(rows: list[dict], min_pct: float = 3.0) -> tuple[float | None, int]:
-    """List-price USD that moves the five-hour window by one percent, from this machine's sessions.
-    The window belongs to the whole account: other sessions and machines move it too, so one
-    session's spend over the points the window moved can only understate the rate. So the rate is
-    the highest such ratio over the sessions whose window moved at least `min_pct` points (readings
-    at 100% left out, where the window stops moving), with one point added to the move for the
-    whole-percent reading. VERNIER_USD_PER_PCT overrides it. Returns the rate and the number of
-    session windows it was chosen from."""
-    forced = env_float("VERNIER_USD_PER_PCT", 0)
-    if forced > 0:
-        return forced, -1
+def window_segments(rows: list[dict]) -> list[dict]:
+    """Per session and five-hour window: how many points the window moved and what the session
+    spent over the same readings (readings at 100% left out, where the window stops moving). The
+    API turns these into what 1% of the window costs."""
     seg: dict[tuple, list[dict]] = {}
     for r in rows:
         if r["pct"] < 100:
             seg.setdefault((r["session_id"], r["resets_at"]), []).append(r)
-    rates = []
+    out = []
     for rs in seg.values():
         rs.sort(key=lambda r: r["ts"])
-        dp = rs[-1]["pct"] - rs[0]["pct"]
-        dc = rs[-1]["cost_usd"] - rs[0]["cost_usd"]
-        if dp >= min_pct and dc > 0:
-            rates.append(dc / (dp + 1))
-    return (max(rates) if rates else None), len(rates)
+        points, usd = rs[-1]["pct"] - rs[0]["pct"], rs[-1]["cost_usd"] - rs[0]["cost_usd"]
+        if points > 0 and usd > 0:
+            out.append({"points": round(points, 3), "usd": round(usd, 6)})
+    return out[-1000:]
+
+
+def window_body() -> dict:
+    """The window part of an estimate request: the rate when set by hand, else the segments."""
+    forced = env_float("VERNIER_USD_PER_PCT", 0)
+    return {"usd_per_pct": forced} if forced > 0 else {"segments": window_segments(samples())}
+
+
+def known_rate() -> tuple[float | None, str]:
+    """What 1% of the window costs, as the API last said (kept between calls), and where from."""
+    forced = env_float("VERNIER_USD_PER_PCT", 0)
+    if forced > 0:
+        return forced, "set by hand"
+    r = read_json(state_dir() / "rate.json", {})
+    if not r.get("usd_per_pct"):
+        return None, ""
+    return r["usd_per_pct"], f"learned from {r.get('sessions', 0)} session(s)"
+
+
+def keep_rate(window: dict | None) -> float | None:
+    """The API's rate from an estimate answer, kept for the session start and the marks."""
+    if not window or not window.get("usd_per_pct"):
+        return None
+    if window.get("source") == "learned":
+        write_json(
+            state_dir() / "rate.json",
+            {"usd_per_pct": window["usd_per_pct"], "sessions": window.get("sessions", 0)},
+        )
+    return window["usd_per_pct"]
 
 
 # ---------- earlier subagent runs on this machine ----------
@@ -376,7 +397,7 @@ def api_estimate(parts: list[dict], cap_usd: float | None = None) -> dict:
     if not base:
         raise RuntimeError("VERNIER_API_URL is not set")
     url = base.rstrip("/") + "/v1/spend/estimate"
-    body = {"parts": parts}
+    body = {"parts": parts, "window": window_body()}
     if cap_usd is not None:
         body["cap_usd"] = cap_usd
     req = urllib.request.Request(

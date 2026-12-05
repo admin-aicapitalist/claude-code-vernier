@@ -138,9 +138,8 @@ def session_start(inp: dict) -> dict | None:
         parts.append(f"spend cap USD {float(cap):.2f}")
     else:
         parts.append("window not seen yet (the status line reports it after the first answer)")
-    rate, n = v.usd_per_pct(v.samples())
+    rate, src = v.known_rate()
     if rate:
-        src = "set by hand" if n < 0 else f"learned from {n} session(s)"
         parts.append(f"1% of the window ~ USD {rate:.2f} list price ({src})")
     else:
         parts.append("still learning what 1% of your window costs")
@@ -162,7 +161,7 @@ def finish_line(w: dict, g: dict, sid: str) -> str:
     reset = f"resets {v.when(w['resets_at'])}" + (f", in {mins:.0f} min" if mins and mins > 0 else "")
     head = f"Five-hour window at {w['pct']:.0f}%, {left:.0f}% left ({reset})."
     work = v.in_flight(sid, g.get("cost_usd", 0.0))
-    rate, _ = v.usd_per_pct(v.samples())
+    rate, _ = v.known_rate()
     pace = v.pace_pct_per_min(v.samples(), sid)
     tail = ""
     if pace and pace > 0:
@@ -293,7 +292,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
 
     if plan == "fixed" and windows.get("five_hour"):
         fh = windows["five_hour"]
-        rate, n = v.usd_per_pct(v.samples())
+        rate = v.keep_rate(est.get("window"))
         if not rate:
             v.log({**event, "learning": True})
             ask = fan or week

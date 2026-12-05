@@ -30,7 +30,9 @@ def fake_estimate(parts, cap_usd=None):
     for p in parts:
         k = 0.2 if "sonnet" in p["model"] else 1.0
         out.append({"model": p["model"], "priced": True, "usd": {"low": 1 * k, "expected": 2 * k, "high": 8 * k}})
-    return {"parts": out}
+    w = v.window_body()  # the API's answer: the rate given, or none learned yet
+    rate = w.get("usd_per_pct")
+    return {"parts": out, "window": {"usd_per_pct": rate, "sessions": 0, "source": "given" if rate else "not yet learned"}}
 
 
 class SpendTest(unittest.TestCase):
@@ -56,27 +58,22 @@ class SpendTest(unittest.TestCase):
         return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Agent",
                 "tool_input": {"subagent_type": "Explore", "prompt": "look around", **ti}}
 
-    def test_learns_usd_per_percent_from_the_status_line(self):
+    def test_sends_each_sessions_window_move_and_spend(self):
         v.save_gauge(status("s1", 10, 1.0), now=time.time() - 60)
         v.save_gauge(status("s1", 14, 3.0))
-        rate, n = v.usd_per_pct(v.samples())
-        self.assertEqual((rate, n), (0.4, 1))  # USD 2.0 over 4 points, plus one for the rounding
+        v.save_gauge(status("s2", 99, 0.0), now=time.time() - 60)
+        v.save_gauge(status("s2", 100, 3.0))  # capped: the window stops at 100 while spend goes on
+        self.assertEqual(v.window_body(), {"segments": [{"points": 4.0, "usd": 2.0}]})
+        os.environ["VERNIER_USD_PER_PCT"] = "0.3"
+        try:
+            self.assertEqual(v.window_body(), {"usd_per_pct": 0.3})
+        finally:
+            del os.environ["VERNIER_USD_PER_PCT"]
 
-    def test_the_rate_is_the_best_measured_session_not_one_shared_with_other_machines(self):
-        rows = [
-            # other machines moved this window too: 44 points for USD 5.4
-            {"session_id": "a", "resets_at": 1, "ts": 1, "pct": 20, "cost_usd": 0.0},
-            {"session_id": "a", "resets_at": 1, "ts": 2, "pct": 64, "cost_usd": 5.4},
-            # alone: 3 points for USD 1.6
-            {"session_id": "b", "resets_at": 1, "ts": 3, "pct": 67, "cost_usd": 0.0},
-            {"session_id": "b", "resets_at": 1, "ts": 4, "pct": 70, "cost_usd": 1.6},
-            # capped: the window stops at 100 while the spend goes on
-            {"session_id": "c", "resets_at": 2, "ts": 1, "pct": 99, "cost_usd": 0.0},
-            {"session_id": "c", "resets_at": 2, "ts": 2, "pct": 100, "cost_usd": 3.0},
-        ]
-        rate, n = v.usd_per_pct(rows)
-        self.assertAlmostEqual(rate, 0.4)  # 1.6 / (3 + 1)
-        self.assertEqual(n, 2)
+    def test_keeps_the_rate_the_api_learned(self):
+        self.assertEqual(v.known_rate(), (None, ""))
+        v.keep_rate({"usd_per_pct": 0.4, "sessions": 2, "source": "learned"})
+        self.assertEqual(v.known_rate(), (0.4, "learned from 2 session(s)"))
 
     def write_run(self, n, agent_type, prompt_chars, steps, model="claude-opus-5-5", prompt=""):
         d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "p" / f"sess{n}" / "subagents"
