@@ -9,6 +9,7 @@ Get a free key at the [sign-up page](https://vernier-api-4sut5e5a6q-ez.a.run.app
 ```
 /plugin marketplace add admin-aicapitalist/claude-code-vernier
 /plugin install vernier@vernier      (paste your key when it asks)
+/vernier:setup
 ```
 
 That is all: it works in the same session. On the first tool call the plugin turns on its status
