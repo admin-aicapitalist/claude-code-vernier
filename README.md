@@ -90,11 +90,12 @@ status line, after asking.
 
 Once any limit is used up (the five-hour window, the week, or a per-model week such as Fable's),
 Claude Code goes on with extra usage (when it is turned on), billed at API prices, while the line
-can read 0% for the five-hour window. The line then says so: `extra usage USD 389.11 of 900 (in
-use; this session ~USD 2.40)`, the month's extra usage against its limit and what this session has
-added since (its list-price USD, which is what extra usage bills). Claude Code does not give extra
-usage to the status line, so the script reads its `/usage` page in the background (`claude -p
-/usage`: no model call, no plugin loaded) and shows the last reading. Behind a gateway with a spend
+can read 0% for the five-hour window. The line then says so: `extra usage (in use; this session
+~USD 2.40)`, with what this session has added since (its list-price USD, which is what extra usage
+bills). Claude Code does not give extra usage to the status line; the script reads its `/usage` page
+in the background (`claude -p /usage`: no model call, no plugin loaded) for the per-model weeks
+(Fable's), and would add the month's total (`USD 389.11 of 900`) if that page printed it. As of
+Dec 2026 only the interactive `/usage` screen shows the total, so the line does not. Behind a gateway with a spend
 limit, Claude Code passes that limit (`rate_limits.spend_limit`) and the line shows it instead:
 `spend USD 40.00 of 100`.
 
