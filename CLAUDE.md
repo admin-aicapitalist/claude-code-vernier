@@ -10,4 +10,8 @@ The `vernier` plugin for Claude Code. This repo is public: write everything in i
   person has.
 - Keep `README.md` in step with the code: every `VERNIER_*` setting the hooks read is in its table,
   and the version in `.claude-plugin/plugin.json` matches `.claude-plugin/marketplace.json`.
-- Tests: `python3 -m unittest discover tests`.
+- Before every push (and so every pull request): `python3 dev/check.py`. It runs the unit tests,
+  runs each script Claude Code calls (the hook on every event, the status line, the MCP server)
+  against a fake API, checks that every `v.<name>` they call exists, and the repo rules. The
+  pre-push hook runs it; turn the hook on once per clone with `git config core.hooksPath .githooks`.
+  Never push past a failure.
