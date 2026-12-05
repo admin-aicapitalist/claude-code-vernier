@@ -38,7 +38,7 @@ def ask_at() -> float:
 
 
 def enforce() -> bool:
-    """Enforce is the default (Andriy, Dec 4); VERNIER_MODE or the installed `mode` may say shadow."""
+    """Enforce is the default (the founder, Dec 4); VERNIER_MODE or the installed `mode` may say shadow."""
     return v.env("VERNIER_MODE").lower() != "shadow"
 
 

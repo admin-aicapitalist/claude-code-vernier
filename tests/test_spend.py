@@ -107,7 +107,7 @@ class SpendTest(unittest.TestCase):
         self.assertIsNone(self.run_hook(bash))
 
     def test_the_mark_says_whether_the_running_subagents_will_finish(self):
-        # Andriy's run, Dec 4: three Opus Explore subagents started at 78% (USD 0.28 spent), each
+        # The founder's run, Dec 4: three Opus Explore subagents started at 78% (USD 0.28 spent), each
         # estimated USD 1.38 (up to 14.67); the window passed 80% at USD 1.35
         os.environ.update(VERNIER_MODE="enforce", VERNIER_USD_PER_PCT="0.36")
         v.save_gauge(status("s1", 78, 0.28))

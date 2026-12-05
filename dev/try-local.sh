@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Try the plugin in a fresh Claude Code session against a local Vernier API (the spend check's
-# branch, today's prices), without touching your settings or staging. Everything it starts stops
+# Try the plugin in a fresh Claude Code session against a local Vernier API (a checkout of the
+# API repo, VERNIER_API_REPO; today's prices), without touching your settings or staging. Everything it starts stops
 # when Claude Code exits.
 #
-#   dev/try-local.sh                       # shadow mode: notes only
-#   VERNIER_MODE=enforce dev/try-local.sh  # asks
+#   dev/try-local.sh                       # asks (enforce, the default)
+#   VERNIER_MODE=shadow dev/try-local.sh   # notes only
 #   VERNIER_SPEND_CAP_USD=5 dev/try-local.sh -- --model sonnet
 set -euo pipefail
 PLUGIN="$(cd "$(dirname "$0")/.." && pwd)"
-API_REPO="${VERNIER_API_REPO:-$HOME/Documents/projects/vernier-campaign-spend-prices}"
+API_REPO="${VERNIER_API_REPO:-$HOME/Documents/projects/vernier-campaign}"
 PORT="${VERNIER_LOCAL_PORT:-8787}"
 STATE="${VERNIER_STATE_DIR:-$HOME/.vernier/claude-code}"
 mkdir -p "$STATE"
