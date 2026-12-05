@@ -3,6 +3,8 @@
 Standard library only. State lives in VERNIER_STATE_DIR (default ~/.vernier/claude-code):
 - gauge-<session>.json: the status line's last reading (plan window %, session list-price USD);
 - samples.jsonl: one line each time a window's % moves, used to learn USD per % of the window;
+- history.json: this machine's earlier subagent runs (type, model, steps, prompt and output size),
+  read from Claude Code's own transcripts, used to forecast the next run of the same kind;
 - pending.json: subagents estimated in the last few minutes (a fan-out starts several at once);
 - asked.json: which marks were already asked, so each is asked once;
 - log.jsonl: every decision, to look back at how it felt.
@@ -12,6 +14,7 @@ pay-per-token sessions in USD against VERNIER_SPEND_CAP_USD. The USD figures are
 """
 
 import json
+import math
 import os
 import re
 import statistics
@@ -207,25 +210,182 @@ def samples() -> list[dict]:
     return out
 
 
+JUMP_PCT = 3  # a move this large between two readings is checked against the spend behind it
+
+
 def usd_per_pct(rows: list[dict], min_pct: float = 2.0) -> tuple[float | None, int]:
     """List-price USD that moved the five-hour window by one percent, from this machine's sessions:
-    per session and window, the first and last sample; the median over those that moved at least
-    `min_pct`. Other sessions running at the same time move the window too, so this leans low
-    (projections lean high). VERNIER_USD_PER_PCT overrides it."""
+    the session's spend over the window's moves, step by step between readings, pooled over every
+    session and window. Left out: readings at 100% (the window stops moving while the spend goes
+    on), and jumps of JUMP_PCT points or more with less than a third of the usual spend behind them
+    (another session or machine on the same account moved the window). What other sessions add in
+    small steps is still counted, so this can lean low (projections lean high).
+    VERNIER_USD_PER_PCT overrides it. Returns the rate and the number of windows it came from."""
     forced = env_float("VERNIER_USD_PER_PCT", 0)
     if forced > 0:
         return forced, -1
     seg: dict[tuple, list[dict]] = {}
     for r in rows:
         seg.setdefault((r["session_id"], r["resets_at"]), []).append(r)
-    rates = []
-    for rs in seg.values():
+    steps = []  # (window, points moved, USD spent) between two readings
+    for key, rs in seg.items():
         rs.sort(key=lambda r: r["ts"])
-        dp = rs[-1]["pct"] - rs[0]["pct"]
-        dc = rs[-1]["cost_usd"] - rs[0]["cost_usd"]
-        if dp >= min_pct and dc > 0:
-            rates.append(dc / dp)
-    return (statistics.median(rates) if rates else None), len(rates)
+        for a, b in zip(rs, rs[1:]):
+            if a["pct"] >= 100 or b["pct"] >= 100:
+                continue
+            dp, dc = b["pct"] - a["pct"], b["cost_usd"] - a["cost_usd"]
+            if dp >= 0 and dc >= 0:
+                steps.append((key, dp, dc))
+
+    def pooled(xs):
+        p = sum(x[1] for x in xs)
+        return (sum(x[2] for x in xs) / p) if p else None
+
+    rate = pooled(steps)
+    if rate:
+        steps = [x for x in steps if not (x[1] >= JUMP_PCT and x[2] / x[1] < rate / 3)]
+    points = sum(x[1] for x in steps)
+    rate = pooled(steps) if points >= min_pct else None
+    windows = len({x[0] for x in steps if x[1] > 0})
+    return (rate if rate and rate > 0 else None), (windows if rate else 0)
+
+
+# ---------- earlier subagent runs on this machine ----------
+HISTORY_MIN = 5  # runs of a type before this machine's own fit is used
+# Steps grow with the task's prompt: log(steps) = a + b * log(prompt characters), sd the spread of
+# log(steps) around it. Until a machine has its own runs of a type, these are used: fitted on 78
+# subagent runs from the maintainers' own Claude Code sessions (Nov to Dec 2026).
+RANGE_SLACK = 1.5  # the local fit is used for prompts up to 1.5 times outside the lengths it saw
+PRIOR_FIT = {"Explore": (-6.195, 1.204, 0.407), "*": (-2.878, 0.721, 0.728)}
+HISTORY_LAST = 50  # the most recent runs of a kind count
+HISTORY_READ_PER_CALL = 200  # transcripts read in one hook call; the rest on the next
+USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+def projects_dir() -> Path:
+    d = env("VERNIER_HISTORY_DIR")
+    if d:
+        return Path(d)
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+
+
+def run_row(transcript: Path, agent_type: str | None) -> dict | None:
+    """One finished subagent run from its transcript: its prompt's length, steps (model
+    responses), the first request's size, output per step, the model."""
+    seen, first, out, models = set(), None, 0, {}
+    prompt_chars = None
+    with open(transcript, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if prompt_chars is None and '"user"' in line:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    d = {}
+                if d.get("type") == "user":
+                    c = (d.get("message") or {}).get("content")
+                    prompt_chars = len(c if isinstance(c, str) else json.dumps(c))
+            if '"usage"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message") or {}
+            if d.get("type") != "assistant" or not m.get("usage") or m.get("id") in seen:
+                continue
+            seen.add(m.get("id"))
+            u = m["usage"]
+            if first is None:
+                first = sum(u.get(k) or 0 for k in USAGE_KEYS)
+            out += u.get("output_tokens") or 0
+            models[m.get("model")] = models.get(m.get("model"), 0) + 1
+    if not seen:
+        return None
+    return {
+        "type": agent_type or "general-purpose",
+        "model": model_id(max(models, key=models.get)),
+        "prompt_chars": prompt_chars,
+        "steps": len(seen),
+        "first": first,
+        "out_per_step": round(out / len(seen)),
+        "ended": transcript.stat().st_mtime,
+    }
+
+
+def history() -> list[dict]:
+    """Earlier subagent runs on this machine, from Claude Code's transcripts. Kept in history.json,
+    so each transcript is read once and its numbers stay after Claude Code deletes it."""
+    p = state_dir() / "history.json"
+    cache = read_json(p, {})
+    read = 0
+    now = time.time()
+    try:
+        metas = sorted(projects_dir().glob("*/*/subagents/*.meta.json"))
+    except OSError:
+        metas = []
+    for mp in metas:
+        tp = mp.with_name(mp.name[: -len(".meta.json")] + ".jsonl")
+        try:
+            st = tp.stat()
+        except OSError:
+            continue
+        old = cache.get(str(tp))
+        if (old and old.get("size") == st.st_size) or now - st.st_mtime < 120:
+            continue  # known, or still running
+        if read >= HISTORY_READ_PER_CALL:
+            break
+        read += 1
+        try:
+            row = run_row(tp, json.loads(mp.read_text()).get("agentType"))
+        except (OSError, ValueError):
+            row = None
+        cache[str(tp)] = {"size": st.st_size, "row": row}
+    if read:
+        write_json(p, cache)
+    return [e["row"] for e in cache.values() if e.get("row")]
+
+
+def fit_steps(rows: list[dict]) -> tuple[float, float, float] | None:
+    """log(steps) = a + b * log(prompt characters) by least squares, b kept between 0 and 2."""
+    xy = [(math.log(r["prompt_chars"]), math.log(r["steps"])) for r in rows if r.get("prompt_chars")]
+    if len(xy) < HISTORY_MIN:
+        return None
+    mx = statistics.fmean(x for x, _ in xy)
+    my = statistics.fmean(y for _, y in xy)
+    sxx = sum((x - mx) ** 2 for x, _ in xy)
+    b = min(2.0, max(0.0, sum((x - mx) * (y - my) for x, y in xy) / sxx)) if sxx else 0.0
+    a = my - b * mx
+    return a, b, statistics.pstdev([y - a - b * x for x, y in xy])
+
+
+def learned_run(agent_type: str, model: str, prompt_chars: int) -> dict:
+    """What this run will likely take: steps from its prompt's length, fitted on this machine's
+    last runs of the same type (same model first) when the prompt's length is within what they
+    saw, else the built-in fit; `long` is the 90th
+    percentile. The first request's size and output per step are the median of those runs, when
+    there are enough. `n` is how many of this machine's runs it came from (0: the built-in fit)."""
+    rows = history()
+    same = [r for r in rows if r["type"] == agent_type and r["model"] == model]
+    if len(same) < HISTORY_MIN:
+        same = [r for r in rows if r["type"] == agent_type]
+    same = sorted(same, key=lambda r: r["ended"])[-HISTORY_LAST:]
+    fit = fit_steps(same)
+    seen = [r["prompt_chars"] for r in same if r.get("prompt_chars")]
+    if fit and not min(seen) / RANGE_SLACK <= prompt_chars <= max(seen) * RANGE_SLACK:
+        fit = None  # a prompt unlike any seen here: no extrapolating this machine's fit
+    n = len(same) if fit else 0
+    a, b, sd = fit or PRIOR_FIT.get(agent_type, PRIOR_FIT["*"])
+    mid = a + b * math.log(max(prompt_chars, 1))
+    out = {
+        "n": n,
+        # the mean of the spread, not its middle: a few long runs carry much of the cost
+        "steps": max(1, round(math.exp(mid + sd * sd / 2))),
+        "long": max(2, round(math.exp(mid + 1.28 * sd))),
+    }
+    if len(same) >= HISTORY_MIN:
+        out["first"] = round(statistics.median(r["first"] for r in same if r["first"]))
+        out["out_per_step"] = round(statistics.median(r["out_per_step"] for r in same))
+    return out
 
 
 def pace_pct_per_min(rows: list[dict], session_id: str, window_s: float = 900) -> float | None:
@@ -246,7 +406,7 @@ def api_estimate(parts: list[dict], cap_usd: float | None = None) -> dict:
     if not base:
         raise RuntimeError("VERNIER_API_URL is not set")
     url = base.rstrip("/") + "/v1/spend/estimate"
-    body = {"parts": parts}
+    body = {"parts": [{k: v for k, v in p.items() if k != "learned_from"} for p in parts]}
     if cap_usd is not None:
         body["cap_usd"] = cap_usd
     req = urllib.request.Request(
@@ -276,18 +436,34 @@ def transcript_model(path: str | None) -> str | None:
 
 
 def subagent_part(tool_input: dict, session_model: str | None, model: str | None = None) -> dict:
+    """The subagent's plan for POST /v1/spend/estimate: from this machine's earlier runs of the
+    same kind when there are enough (`learned_from` says how many), else the default guesses. A
+    VERNIER_SUBAGENT_* setting wins over both."""
     m = model or model_id(tool_input.get("model")) or session_model or "claude-sonnet-5-5"
     prompt = str(tool_input.get("prompt") or "")
-    return {
+    agent_type = str(tool_input.get("subagent_type") or "general-purpose")
+    h = learned_run(agent_type, m, len(prompt))
+    part = {
         "name": str(tool_input.get("subagent_type") or tool_input.get("description") or "subagent")[
             :100
         ],
         "model": f"anthropic/{m}",
-        "steps": int(env_float("VERNIER_SUBAGENT_STEPS", 25)),
-        "max_steps": int(env_float("VERNIER_SUBAGENT_MAX_STEPS", 100)),
-        "prompt_tokens": int(env_float("VERNIER_SUBAGENT_BASE_TOKENS", 12000)) + len(prompt) // 4,
-        "output_tokens_per_step": int(env_float("VERNIER_SUBAGENT_OUTPUT_TOKENS", 600)),
+        "steps": h["steps"],
+        "max_steps": max(h["long"], 2 * h["steps"]),
+        "prompt_tokens": h.get("first") or 12000 + len(prompt) // 4,
+        "output_tokens_per_step": h.get("out_per_step") or 600,
+        "learned_from": h["n"],
     }
+    for key, name in (
+        ("steps", "VERNIER_SUBAGENT_STEPS"),
+        ("max_steps", "VERNIER_SUBAGENT_MAX_STEPS"),
+        ("output_tokens_per_step", "VERNIER_SUBAGENT_OUTPUT_TOKENS"),
+    ):
+        if env(name):
+            part[key] = int(env_float(name, part[key]))
+    if env("VERNIER_SUBAGENT_BASE_TOKENS"):
+        part["prompt_tokens"] = int(env_float("VERNIER_SUBAGENT_BASE_TOKENS", 0)) + len(prompt) // 4
+    return part
 
 
 # ---------- work in flight ----------
