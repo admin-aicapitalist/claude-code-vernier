@@ -8,11 +8,36 @@ check (hooks get neither), and prints them. Claude Code runs it after each answe
 
 import json
 import sys
+import time
 from pathlib import Path
 
 _here = Path(__file__).resolve().parent
 sys.path[:0] = [str(_here), str(_here.parent / "hooks")]  # the stable copy, or the plugin folder
 import vernier_spend as v  # noqa: E402
+
+
+def extra_usage(data: dict, g: dict) -> list[str]:
+    """Past any limit (five-hour, weekly, or a per-model week such as Fable's) Claude Code goes on
+    with extra usage, billed at API prices, while the line can read "5h 0%": say so, with what it
+    stands at and what this session has added since. Claude Code gives the status line no extra
+    usage figures; a gateway's spend limit comes in `rate_limits.spend_limit`, otherwise the
+    figures come from the /usage page, read in the background."""
+    spend = ((data.get("rate_limits") or {}).get("spend_limit")) or {}
+    if spend.get("limit_usd"):
+        return [f"spend USD {float(spend.get('used_usd') or 0):.2f} of {float(spend['limit_usd']):.0f}"]
+    page = v.usage_page()
+    fresh = time.time() - page.get("ts", 0) < 6 * 3600
+    weeks = page.get("weeks", {}) if fresh else {}
+    used_up = any(w["pct"] >= 100 for w in g["windows"].values()) or any(p >= 100 for p in weeks.values())
+    v.read_usage_soon(used_up)
+    if not used_up:
+        return []
+    since = v.extra_since(g["session_id"] or "unknown", g["cost_usd"])
+    session = f"; this session ~USD {g['cost_usd'] - since:.2f}"
+    extra = page.get("credits")
+    if not extra:
+        return [f"extra usage (in use{session})"]
+    return [f"extra usage USD {extra['spent']:.2f} of {extra['limit']:.0f} (in use{session})"]
 
 
 def main() -> int:
@@ -31,15 +56,10 @@ def main() -> int:
         w = g["windows"].get(key)
         if w:
             bits.append(f"{label} {w['pct']:.0f}%" + (f" (resets {v.when(w['resets_at'])})" if key == "five_hour" else ""))
-    used_up = any(w["pct"] >= 100 for w in g["windows"].values())
     try:
-        v.read_usage_soon(used_up)
-        credits = v.usage_page().get("credits")
+        bits += extra_usage(data, g)
     except Exception:  # a broken part never blanks the line
-        credits = None
-    if credits and used_up:
-        # past a window's limit Claude Code goes on with usage credits: say so, or "0%" looks free
-        bits.append(f"credits USD {credits['spent']:.2f} of {credits['limit']:.0f}" + " (in use)")
+        pass
     bits.append(f"USD {g['cost_usd']:.2f} list")
     try:
         rate, _ = v.known_rate()  # what 1% of the window costs, as the API last said

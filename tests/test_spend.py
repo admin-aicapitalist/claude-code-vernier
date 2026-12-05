@@ -87,7 +87,29 @@ class SpendTest(unittest.TestCase):
             [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
             input=json.dumps(st), capture_output=True, text=True, env=os.environ, timeout=20,
         )
-        self.assertIn("credits USD 389.11 of 900 (in use)", out.stdout)
+        self.assertIn("extra usage USD 389.11 of 900 (in use; this session ~USD 0.00)", out.stdout)
+        st["cost"]["total_cost_usd"] = 12.5
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
+            input=json.dumps(st), capture_output=True, text=True, env=os.environ, timeout=20,
+        )
+        self.assertIn("this session ~USD 2.50", out.stdout)
+
+    def test_a_per_model_week_used_up_counts(self):
+        import subprocess
+        v.write_json(v.state_dir() / "usage.json", {"ts": time.time(), "credits": {"spent": 5.0, "limit": 100.0}, "weeks": {"Fable": 100.0}})
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
+            input=json.dumps(status("s1", 10, 1.0)), capture_output=True, text=True, env=os.environ, timeout=20,
+        )
+        self.assertIn("extra usage USD 5.00 of 100 (in use", out.stdout)
+        st = status("s2", 10, 1.0)
+        st["rate_limits"]["spend_limit"] = {"used_percentage": 40, "used_usd": 40.0, "limit_usd": 100.0}
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
+            input=json.dumps(st), capture_output=True, text=True, env=os.environ, timeout=20,
+        )
+        self.assertIn("spend USD 40.00 of 100", out.stdout)
 
     def test_the_status_line_prints(self):
         import subprocess

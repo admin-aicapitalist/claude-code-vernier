@@ -691,6 +691,17 @@ def read_usage() -> None:
         write_json(state_dir() / "usage.json", {"ts": time.time(), **parse_usage(r.stdout)})
 
 
+def extra_since(session_id: str, cost_usd: float) -> float:
+    """The session's list-price USD when it was first seen past a limit: what it added on extra
+    usage is its USD now less this."""
+    p = state_dir() / "extra-usage.json"
+    rows = {k: r for k, r in read_json(p, {}).items() if time.time() - r["ts"] < 7 * 86400}
+    if session_id not in rows:
+        rows[session_id] = {"ts": time.time(), "usd": cost_usd}
+        write_json(p, rows)
+    return rows[session_id]["usd"]
+
+
 def read_usage_soon(used_up: bool) -> None:
     """Start read_usage in the background when the last reading is old: the status line must print
     at once. At most one start per interval, even when the reading fails."""
