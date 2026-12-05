@@ -671,7 +671,10 @@ def usage_page() -> dict:
 
 def read_usage() -> None:
     """Run `claude -p /usage` (a page of the plan's numbers, no model call) and keep what it says.
-    No settings, plugins or MCP servers are loaded for it, so no hook or status line runs."""
+    No settings, plugins or MCP servers are loaded for it, so no hook or status line runs. It runs
+    only for a session on a plan (the status line got its windows), and without the API key
+    variables: when ANTHROPIC_API_KEY is set, `claude -p` takes it over the claude.ai login and
+    /usage shows the key's cost page, not the plan's (seen on a Mac, Dec 5)."""
     import shutil
     import subprocess
     import tempfile
@@ -683,7 +686,7 @@ def read_usage() -> None:
         try:
             r = subprocess.run(
                 [claude, "-p", "/usage", "--setting-sources", "project", "--strict-mcp-config"],
-                cwd=cwd, capture_output=True, text=True, timeout=60,
+                cwd=cwd, capture_output=True, text=True, timeout=60, env=plan_env(),
             )
         except (OSError, subprocess.SubprocessError):
             return
@@ -700,6 +703,13 @@ def extra_since(session_id: str, cost_usd: float) -> float:
         rows[session_id] = {"ts": time.time(), "usd": cost_usd}
         write_json(p, rows)
     return rows[session_id]["usd"]
+
+
+def plan_env() -> dict:
+    """The environment for `claude -p /usage` on the claude.ai login: without the variables that
+    put Claude Code on an API key instead."""
+    drop = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+    return {k: x for k, x in os.environ.items() if k not in drop}
 
 
 def read_usage_soon(used_up: bool) -> None:

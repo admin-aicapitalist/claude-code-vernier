@@ -29,7 +29,8 @@ def extra_usage(data: dict, g: dict) -> list[str]:
     fresh = time.time() - page.get("ts", 0) < 6 * 3600
     weeks = page.get("weeks", {}) if fresh else {}
     used_up = any(w["pct"] >= 100 for w in g["windows"].values()) or any(p >= 100 for p in weeks.values())
-    v.read_usage_soon(used_up)
+    if g["windows"]:  # a session on a plan: its /usage page has the plan's numbers
+        v.read_usage_soon(used_up)
     if not used_up:
         return []
     since = v.extra_since(g["session_id"] or "unknown", g["cost_usd"])

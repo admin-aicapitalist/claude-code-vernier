@@ -70,6 +70,13 @@ class SpendTest(unittest.TestCase):
         finally:
             del os.environ["VERNIER_USD_PER_PCT"]
 
+    def test_the_usage_page_is_read_on_the_plan_login(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-test", "CLAUDE_CODE_USE_VERTEX": "1", "HOME": "/h"}):
+            env = v.plan_env()
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertNotIn("CLAUDE_CODE_USE_VERTEX", env)
+        self.assertEqual(env["HOME"], "/h")
+
     def test_reads_the_usage_page(self):
         tui = "Current week (all models)\n100% used\nUsage credits\n43% used\n$389.11 / $900.00 spent \u00b7 Resets Jan 1"
         text = "Current week (all models): 3% used \u00b7 resets Dec 11\nCurrent week (Fable): 54% used \u00b7 resets Dec 11"
