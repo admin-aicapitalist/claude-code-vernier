@@ -293,6 +293,23 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(unattended["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertNotIn("hookSpecificOutput", answered)
 
+    def test_a_turn_nobody_typed_does_not_lift_a_hold(self):
+        os.environ.update(VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        log = Path(self.tmp.name) / "session.jsonl"
+        rows = [
+            {"type": "user", "promptId": "p1", "turnOrigin": "human"},
+            {"type": "user", "promptId": "p2", "turnOrigin": "scheduled"},
+            {"type": "user", "promptId": "p3", "turnOrigin": "task_notification"},
+            {"type": "user", "promptId": "p4", "turnOrigin": "human"},
+        ]
+        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        inp = {**self.agent(), "permission_mode": "bypassPermissions", "transcript_path": str(log)}
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            outs = [self.run_hook({**inp, "prompt_id": p}) for p in ("p1", "p2", "p3", "p4")]
+        held = ["hookSpecificOutput" in o and o["hookSpecificOutput"]["permissionDecision"] == "deny" for o in outs]
+        self.assertEqual(held, [True, True, True, False])  # a /loop firing, a task ending: still held
+
     def test_default_mode_asks_auto_mode_holds(self):
         os.environ.update(VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))

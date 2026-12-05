@@ -555,15 +555,46 @@ def held_rows(now: float) -> dict:
     return {k: r for k, r in rows.items() if isinstance(r, dict) and now - r["ts"] <= RETRY_S}
 
 
-def held_before(session_id: str, call: str, prompt_id: str | None = None) -> bool:
+AUTOMATIC = {"scheduled", "task_notification"}  # turns nobody typed: /loop and cron firings, a task ending
+
+
+def turn_origin(transcript: str | None, prompt_id: str | None) -> str | None:
+    """Who started the turn with this prompt id, as the session log records it ("human" when typed,
+    "scheduled" for a /loop or cron firing, "task_notification" when a background task ends; the
+    hook input does not say). None when the log or the row cannot be read."""
+    if not transcript or not prompt_id:
+        return None
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4_000_000))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    for line in reversed(tail.splitlines()):
+        if prompt_id not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("type") == "user" and row.get("promptId") == prompt_id and row.get("turnOrigin"):
+            return row["turnOrigin"]
+    return None
+
+
+def held_before(session_id: str, call: str, prompt_id: str | None = None, transcript: str | None = None) -> bool:
     """True when this exact call was held (denied with a question) in the last RETRY_S seconds and
     the person has written since (a new prompt id: their answer). Made again with no message from
-    the person in between, as in an unattended run, it stays held. Each hold lets one retry through."""
+    the person in between, as in an unattended run, it stays held; so does a new turn nobody typed
+    (a /loop or cron firing, a background task ending). Each hold lets one retry through."""
     now = time.time()
     rows = held_rows(now)
     key = f"{session_id}:{call}"
     r = rows.get(key)
     found = bool(r) and (not prompt_id or not r.get("prompt") or r["prompt"] != prompt_id)
+    if found and prompt_id and turn_origin(transcript, prompt_id) in AUTOMATIC:
+        return False
     if found:
         rows.pop(key)
         write_json(state_dir() / "held.json", rows)

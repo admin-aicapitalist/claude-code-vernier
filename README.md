@@ -58,7 +58,8 @@ Enforce is the default. In default mode Claude Code shows the question. In auto
 mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
 bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
 question, asks you in the chat, and the same call made again within 10 minutes, after your answer,
-goes through. Made again before anyone answered (an unattended run), it stays held.
+goes through. Made again before anyone answered (an unattended run), it stays held, and so does
+a turn nobody typed: a `/loop` or scheduled firing, or a background task ending.
 `mode: shadow` shows what it would ask as a note and never stops a tool. A broken check never stops
 a tool.
 
