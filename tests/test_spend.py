@@ -245,6 +245,37 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(d["permissionDecision"], "deny")
         self.assertIn("return what you have found so far", d["permissionDecisionReason"])
 
+    def test_a_subagent_past_its_limit_stays_stopped(self):
+        # Dec 6, on 0.7.5: refused at call 4 (limit 3), the subagent went on and calls 5 and 6 ran
+        os.environ.update(VERNIER_LIMIT_SUBAGENT_CALLS="3")
+        parent = Path(self.tmp.name) / "s1.jsonl"
+        log = Path(self.tmp.name) / "s1" / "subagents" / "agent-a1.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text("")
+
+        def result(uid, text, error=None):
+            row = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": uid, "content": text, "is_error": error}]}}
+            with log.open("a") as f:
+                f.write(json.dumps(row) + "\n")
+
+        def call(i, mode="default", agent="a1"):
+            inp = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Read",
+                   "tool_input": {"file_path": f"f{i}"}, "agent_id": agent, "agent_type": "general-purpose",
+                   "tool_use_id": f"t{i}", "transcript_path": str(parent), "permission_mode": mode}
+            out = self.run_hook(inp) or {}
+            return (out.get("hookSpecificOutput") or {}).get("permissionDecision", "go")
+
+        got = [call(i) for i in (1, 2, 3)]
+        got.append(call(4))
+        result("t4", "Permission for this tool use was denied. The tool use was rejected.", True)  # no
+        got.append(call(5))
+        result("t5", "file 5")  # yes
+        got += [call(6), call(7)]
+        got.append(call(8))
+        self.assertEqual(got, ["go", "go", "go", "ask", "ask", "go", "go", "ask"])
+        auto = [call(i, "auto", "a2") for i in range(1, 8)]
+        self.assertEqual(auto, ["go", "go", "go", "deny", "deny", "deny", "deny"])
+
     def test_shadow_mode_never_asks(self):
         os.environ.update(VERNIER_MODE="shadow", VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))

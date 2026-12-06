@@ -28,8 +28,10 @@ Before a subagent starts, what it will use:
 It also asks before every subagent while the weekly window is past the mark, and when one prompt
 has started more than `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` subagents (default 5; again after each
 further 5). Inside a subagent it counts tool calls: past `VERNIER_LIMIT_SUBAGENT_CALLS` (default
-100) it asks whether the subagent may go on; where no question can be shown (auto, bypass) the
-subagent is told to stop and return what it has. On the maintainers' 101 recorded subagent runs,
+100) the subagent stays stopped until you let it go on. In default mode each call past the limit
+asks: a yes lets the next 100 through, a no keeps it stopped (asked again at its next call). Where no
+question can be shown (auto, bypass) every call past the limit is refused, with word to stop and
+return what it has. Background subagents included. On the maintainers' 101 recorded subagent runs,
 none went past 100 steps.
 
 Past 100% of a window, a plan with extra usage bills every request to it (Claude Code does not

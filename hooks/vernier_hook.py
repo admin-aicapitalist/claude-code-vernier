@@ -56,17 +56,27 @@ def past_step(n: int, limit: int) -> bool:
 
 
 def subagent_calls(inp: dict) -> dict | None:
-    """A tool call made inside a subagent: count it, and past VERNIER_LIMIT_SUBAGENT_CALLS ask
-    whether it may go on. A subagent cannot put a question to the person, so in a mode that may
-    not show questions it is told to stop and return what it has."""
+    """A tool call made inside a subagent: count it, and past VERNIER_LIMIT_SUBAGENT_CALLS the
+    subagent stays stopped until the person lets it go on. In default mode each call past the
+    limit asks; a yes lets the next `limit` calls through, a no keeps asking (the answer is read
+    from the subagent's own log: Claude Code tells hooks nothing of it). A subagent cannot put a
+    question to the person, so in a mode that may not show questions every call past the limit is
+    refused, with word to stop and return what it has. (Until 0.7.5 only one call in each `limit`
+    was asked or refused, and a subagent that went on anyway was let through: checked Dec 6.)"""
     limit = calls_limit()
     sid = inp.get("session_id") or "unknown"
-    n = v.tally("calls", f"{sid}:{inp['agent_id']}")
-    if not past_step(n, limit):
+    key = f"{sid}:{inp['agent_id']}"
+    n = v.tally("calls", key)
+    if not enforce():
+        if not past_step(n, limit):
+            return None
+    elif limit <= 0 or not v.past_allowance(key, n, limit, v.subagent_log(inp)):
         return None
     who = inp.get("agent_type") or "subagent"
     msg = f"the {who} subagent has made {n - 1} tool calls (limit {limit} per subagent)."
     v.log({"event": "subagent_calls", "session_id": sid, "agent_type": who, "calls": n - 1})
+    if enforce():
+        v.asked_call(key, n, inp.get("tool_use_id"))
     if enforce() and CALL["mode"] in NO_QUESTIONS:
         return {
             "hookSpecificOutput": {
