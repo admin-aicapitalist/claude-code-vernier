@@ -118,6 +118,20 @@ class SpendTest(unittest.TestCase):
         )
         self.assertIn("spend USD 40.00 of 100", out.stdout)
 
+    def test_a_reading_is_borrowed_only_on_the_same_credentials(self):
+        st = status("terminal", 10, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": time.time() + 86400}
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-terminal"}):
+            v.save_gauge(st)
+            self.assertEqual(v.gauge("another-terminal-session")["windows"]["seven_day"]["pct"], 100)
+        self.assertIsNone(v.gauge("desktop"))  # no key set: maybe another account, so nothing borrowed
+
+    def test_a_borrowed_window_past_its_reset_is_dropped(self):
+        st = status("s1", 50, 1.0, resets=time.time() - 60)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": time.time() + 86400}
+        v.save_gauge(st)
+        self.assertEqual(sorted(v.gauge("s2")["windows"]), ["seven_day"])
+
     def test_the_status_line_prints(self):
         import subprocess
         st = status("s1", 12, 1.0)

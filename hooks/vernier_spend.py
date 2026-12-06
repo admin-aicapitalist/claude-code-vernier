@@ -143,6 +143,20 @@ def model_id(raw: str | None) -> str:
 
 
 # ---------- the gauge (written by the status line) ----------
+CREDENTIAL_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")
+
+
+def account_key() -> str:
+    """A short hash of the variables that choose which account a session runs on. Two sessions on
+    one computer can run on different accounts (the founder's Mac, Dec 6: the terminal with an API
+    key set, the Desktop app on another plan), so a reading is borrowed only by a session with the
+    same key. Only the hash is kept, never the values."""
+    import hashlib
+
+    raw = "|".join(os.environ.get(k, "") for k in CREDENTIAL_VARS)
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
 def save_gauge(data: dict, now: float | None = None) -> dict:
     """Keep what the status line got; add a sample when a window's % moved."""
     now = now or time.time()
@@ -159,6 +173,7 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
         },
     }
     g["plan"] = "fixed" if g["windows"] else "tokens"
+    g["account"] = account_key()
     # what Claude Code sent besides the windows we read (extra usage fields, if it ever sends any)
     g["rate_limit_keys"] = sorted(rl)
     d = state_dir()
@@ -192,8 +207,12 @@ def gauge(session_id: str | None) -> dict | None:
     g = read_json(d / f"gauge-{session_id or 'unknown'}.json", None)
     if g is None:  # a new session: the account's window is shared, the last reading still says it
         g = read_json(d / "gauge-last.json", None)
+        if g and g.get("account") != account_key():
+            return None  # saved by a session on other credentials, maybe another account
         if g:
-            g = {**g, "cost_usd": 0.0, "session_id": session_id, "borrowed": True}
+            now = time.time()
+            windows = {k: w for k, w in (g.get("windows") or {}).items() if not w.get("resets_at") or float(w["resets_at"]) > now}
+            g = {**g, "windows": windows, "plan": "fixed" if windows else g.get("plan"), "cost_usd": 0.0, "session_id": session_id, "borrowed": True}
     return g
 
 

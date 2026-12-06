@@ -43,7 +43,11 @@ the share of the window still to go against what is left, the reset time and the
 (a stopped subagent is seen by the SubagentStop hook).
 
 How it knows: the status line script saves the plan's window percentages and the session's
-list-price USD (Claude Code gives them to the status line, not to hooks); the subagent's USD comes
+list-price USD (Claude Code gives them to the status line, not to hooks). A session with no status
+line reading yet (a new one, or the Desktop app, which has no status line) uses the last reading on
+this computer, but only one saved on the same credentials (`ANTHROPIC_API_KEY`,
+`CLAUDE_CODE_OAUTH_TOKEN` and the like, compared as a hash): two sessions can run on two accounts.
+Without one it asks in USD. The subagent's USD comes
 from `POST /v1/spend/estimate`, and so does what 1% of your window costs: with each estimate the
 plugin sends, per session on this machine, how many points the window moved and what the session
 spent over the same readings (two numbers each; or the rate you set with `VERNIER_USD_PER_PCT`).
