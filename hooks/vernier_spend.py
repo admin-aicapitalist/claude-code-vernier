@@ -13,6 +13,8 @@ Fixed plans (Pro, Max, Team, ...) are shown as a share of the five-hour and seve
 pay-per-token sessions in USD against VERNIER_SPEND_CAP_USD. The USD figures are list prices.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -143,6 +145,31 @@ def model_id(raw: str | None) -> str:
 
 
 # ---------- the gauge (written by the status line) ----------
+def account_key(transcript: str | None) -> str | None:
+    """A short hash of the account a session runs on, or None when it cannot be told. A session
+    log from the Desktop app records its account (ownerAccountUuid); otherwise it is the login
+    Claude Code keeps in .claude.json. Readings of the plan's windows are per account, and two
+    accounts can be in use on one computer, so a reading is borrowed only on the same account.
+    Only the hash is kept."""
+    import hashlib
+
+    owner = None
+    if transcript:
+        try:
+            with open(transcript, errors="replace") as f:
+                for _, line in zip(range(200), f):
+                    if '"ownerAccountUuid"' in line:
+                        owner = json.loads(line).get("ownerAccountUuid")
+                        if owner:
+                            break
+        except (OSError, ValueError):
+            pass
+    if not owner:
+        conf = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
+        owner = ((read_json(conf, {}) or {}).get("oauthAccount") or {}).get("accountUuid")
+    return hashlib.sha256(str(owner).encode()).hexdigest()[:12] if owner else None
+
+
 def save_gauge(data: dict, now: float | None = None) -> dict:
     """Keep what the status line got; add a sample when a window's % moved."""
     now = now or time.time()
@@ -159,6 +186,7 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
         },
     }
     g["plan"] = "fixed" if g["windows"] else "tokens"
+    g["account"] = account_key(data.get("transcript_path"))
     # what Claude Code sent besides the windows we read (extra usage fields, if it ever sends any)
     g["rate_limit_keys"] = sorted(rl)
     d = state_dir()
@@ -187,13 +215,18 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
     return g
 
 
-def gauge(session_id: str | None) -> dict | None:
+def gauge(session_id: str | None, transcript: str | None = None) -> dict | None:
     d = state_dir()
     g = read_json(d / f"gauge-{session_id or 'unknown'}.json", None)
     if g is None:  # a new session: the account's window is shared, the last reading still says it
         g = read_json(d / "gauge-last.json", None)
+        mine = account_key(transcript)
+        if g and g.get("account") and mine and g["account"] != mine:
+            return None  # saved by a session on another account: its windows are not this one's
         if g:
-            g = {**g, "cost_usd": 0.0, "session_id": session_id, "borrowed": True}
+            now = time.time()
+            windows = {k: w for k, w in (g.get("windows") or {}).items() if not w.get("resets_at") or float(w["resets_at"]) > now}
+            g = {**g, "windows": windows, "plan": "fixed" if windows else g.get("plan"), "cost_usd": 0.0, "session_id": session_id, "borrowed": True}
     return g
 
 

@@ -19,6 +19,8 @@ the call is held instead (denied with the question): Claude asks in the chat, an
 made again within 10 minutes goes through. A broken check never stops a tool: the spend check fails open.
 """
 
+from __future__ import annotations
+
 import hashlib
 
 import json
@@ -133,7 +135,7 @@ def say(msg: str, ask: bool) -> dict | None:
 
 
 def session_start(inp: dict) -> dict | None:
-    g = v.gauge(inp.get("session_id"))
+    g = v.gauge(inp.get("session_id"), inp.get("transcript_path"))
     mode = "enforce" if enforce() else "shadow"
     cap = v.env("VERNIER_SPEND_CAP_USD")
     parts = [f"on ({mode})"]
@@ -379,7 +381,7 @@ def main() -> int:
                     "Vernier: status line turned on; your plan's usage shows at the bottom "
                     "after the next answer."
                 )
-            g = v.gauge(inp.get("session_id"))
+            g = v.gauge(inp.get("session_id"), inp.get("transcript_path"))
             if inp.get("agent_id"):  # a tool call made inside a subagent
                 out = subagent_calls(inp)
             if out is None and inp.get("tool_name") in SUBAGENT_TOOLS:

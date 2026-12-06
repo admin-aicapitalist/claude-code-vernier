@@ -12,6 +12,8 @@
 Standard library only. Exit code 0 when everything holds.
 """
 
+from __future__ import annotations
+
 import ast
 import http.server
 import threading
@@ -131,6 +133,9 @@ def repo_rules() -> None:
     texts = [p for p in ROOT.rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".json") and ".git" not in p.parts]
     dashed = [str(p.relative_to(ROOT)) for p in texts if chr(0x2014) in p.read_text(errors="replace")]
     check(not dashed, "no em dashes" + (f": {dashed}" if dashed else ""))
+    # macOS ships Python 3.9 as python3: `str | None` in a hint breaks there without this line
+    old = [str(p.relative_to(ROOT)) for p in ROOT.rglob("*.py") if ".git" not in p.parts and "| None" in p.read_text() and "from __future__ import annotations" not in p.read_text()]
+    check(not old, "loads on Python 3.9 (macOS python3)" + (f": add `from __future__ import annotations` to {old}" if old else ""))
 
 
 def main() -> int:

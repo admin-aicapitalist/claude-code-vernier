@@ -6,6 +6,8 @@ check (hooks get neither), and prints them. Claude Code runs it after each answe
 (`/vernier:setup` adds it; the SessionStart hook keeps that copy current.)
 """
 
+from __future__ import annotations
+
 import json
 import sys
 import time

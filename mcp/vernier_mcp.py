@@ -12,6 +12,8 @@ check say today?" and it calls these tools:
 Speaks MCP over stdio (one JSON-RPC message per line). The key comes from the plugin's settings.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
