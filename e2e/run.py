@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -137,6 +138,54 @@ def run_arm(case, arm: dict, plugin: Path, api_port: int) -> dict:
         }
 
 
+def run_account_arm(case, arm: dict, plugin: Path, api_port: int, state: Path) -> dict:
+    """One session in one account configuration: it starts one subagent, and the plugin's own log
+    says which account and billing it counted the session under, and what it told the session.
+    Arms of a case share one state folder, as sessions on one computer do."""
+    with tempfile.TemporaryDirectory(prefix="vernier-e2e-") as tmp:
+        proj = Path(tmp)
+        (proj / "a.txt").write_text("hello\n")
+        env = {k: x for k, x in os.environ.items() if not k.startswith(("VERNIER_", "CLAUDE_PLUGIN_OPTION_"))}
+        for k in arm.get("unset", []):
+            env.pop(k, None)
+        env.update({
+            "VERNIER_API_URL": f"http://127.0.0.1:{api_port}", "VERNIER_API_KEY": "vk_e2e",
+            "VERNIER_STATE_DIR": str(state), "VERNIER_USAGE_PAGE": "off", **arm.get("env", {}),
+        })
+        before = (state / "log.jsonl").read_text().count("\n") if (state / "log.jsonl").exists() else 0
+        cmd = ["claude", "-p", case.PROMPT, "--model", "haiku", "--output-format", "json", "--permission-mode", "bypassPermissions",
+               "--setting-sources", "project", "--strict-mcp-config", "--plugin-dir", str(plugin)]
+        r = subprocess.run(cmd, cwd=proj, env=env, capture_output=True, text=True, timeout=600)
+        try:
+            out = json.loads(r.stdout)
+        except ValueError:
+            return {"arm": arm["name"], "error": f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-300:]}"}
+        rows = [json.loads(x) for x in (state / "log.jsonl").read_text().splitlines()[before:]] if (state / "log.jsonl").exists() else []
+        mine = [x for x in rows if x.get("session_id") == out.get("session_id")]
+        said = json.dumps(subagent_messages(out.get("session_id"), proj))
+        got = {"billing": next((x.get("billing") for x in mine), None), "account": next((x.get("account") for x in mine), None),
+               "subagent_logged": any(x.get("event") == "subagent" for x in mine)}
+        exp = arm["expect"]
+        wrong = [f"{k} {got[k]!r}, expected {exp[k]!r}" for k in ("billing", "account") if k in exp and got[k] != exp[k]]
+        wrong += [f"the session was not told {m!r}" for m in exp.get("told", []) if m not in said]
+        wrong += [f"the session was told {m!r}" for m in exp.get("not_told", []) if m in said]
+        if not got["subagent_logged"]:
+            wrong.append("no subagent start was checked, so nothing was tested")
+        return {"arm": arm["name"], "got": got, "told": said[:400], "wrong": wrong, "cost_usd": out.get("total_cost_usd"), "billed_as": out.get("total_cost_usd")}
+
+
+def subagent_messages(session_id: str | None, proj: Path) -> list[str]:
+    """What the plugin's hook said in the session (its messages are recorded in the session log)."""
+    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    out = []
+    for log in base.glob(f"*/{session_id}.jsonl"):
+        for line in log.read_text(errors="replace").splitlines():
+            if "Vernier spend check" in line:
+                for m in __import__("re").findall(r"Vernier spend check[^\"]*", line):
+                    out.append(m)
+    return out
+
+
 def report(case, plugin: Path, results: list[dict], claude_version: str) -> str:
     passed = all(not r.get("error") and not r["wrong"] for r in results)
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -147,7 +196,8 @@ def report(case, plugin: Path, results: list[dict], claude_version: str) -> str:
         "",
         f"Claim: {case.CLAIM}",
         "",
-        f"Run {when}; plugin {plugin_version(plugin)}; {claude_version}; model Haiku; tool call limit {case.LIMIT}.",
+        f"Run {when}; plugin {plugin_version(plugin)}; {claude_version}; model Haiku"
+        + (f"; tool call limit {case.LIMIT}." if hasattr(case, "LIMIT") else f"; machine: {getattr(case, 'MACHINE', 'this one')}."),
         f"Case: [`e2e/cases/{case.__name__}.py`](../cases/{case.__name__}.py), runner [`e2e/run.py`](../run.py).",
         "",
     ]
@@ -156,6 +206,14 @@ def report(case, plugin: Path, results: list[dict], claude_version: str) -> str:
         lines.append("")
         if r.get("error"):
             lines += [r["error"], ""]
+            continue
+        if "got" in r:  # an account arm
+            lines.append(f"Counted under: billing `{r['got']['billing']}`, account `{r['got']['account']}`.")
+            lines.append("")
+            lines.append(f"What the plugin told the session: {r['told'] or '(nothing)'}")
+            lines.append("")
+            lines += [f"- {w}" for w in r["wrong"]] or ["As expected."]
+            lines.append("")
             continue
         lines.append(f"Answers given, in order: {', '.join(r['answers']) or 'none (no question can be shown)'}.")
         lines.append("")
@@ -184,7 +242,16 @@ def main() -> int:
     api = http.server.HTTPServer(("127.0.0.1", 0), check.FakeApi)
     threading.Thread(target=api.serve_forever, daemon=True).start()
     claude_version = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
-    results = [run_arm(case, arm, plugin, api.server_port) for arm in case.ARMS]
+    if getattr(case, "KIND", "") == "accounts":
+        with tempfile.TemporaryDirectory(prefix="vernier-e2e-state-") as state:
+            for seed in getattr(case, "SEED", []):  # what other sessions on this computer saved first
+                env = {k: x for k, x in os.environ.items() if not k.startswith("VERNIER_")}
+                env.update({"VERNIER_STATE_DIR": state, "VERNIER_USAGE_PAGE": "off", **seed.get("env", {})})
+                status = {**seed["status"], "rate_limits": {k: {**w, "resets_at": time.time() + w.pop("resets_in_s")} for k, w in json.loads(json.dumps(seed["status"]["rate_limits"])).items()}}
+                subprocess.run([sys.executable, str(plugin / "statusline" / "vernier_statusline.py")], input=json.dumps(status), env=env, capture_output=True, text=True, timeout=30)
+            results = [run_account_arm(case, arm, plugin, api.server_port, Path(state)) for arm in case.ARMS]
+    else:
+        results = [run_arm(case, arm, plugin, api.server_port) for arm in case.ARMS]
     text = report(case, plugin, results, claude_version)
     version = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())["version"]
     day = datetime.date.today().isoformat()

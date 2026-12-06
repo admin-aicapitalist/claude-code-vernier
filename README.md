@@ -44,10 +44,8 @@ the share of the window still to go against what is left, the reset time and the
 
 How it knows: the status line script saves the plan's window percentages and the session's
 list-price USD (Claude Code gives them to the status line, not to hooks). A session with no status
-line reading yet (a new one, or the Desktop app, which has no status line) uses the last reading on
-this computer, but only one saved on the same credentials (`ANTHROPIC_API_KEY`,
-`CLAUDE_CODE_OAUTH_TOKEN` and the like, compared as a hash): two sessions can run on two accounts.
-Without one it asks in USD. The subagent's USD comes
+line reading yet (a new one, or the Desktop app, which has no status line) uses the last reading
+saved by a session on the same account, never another's. Without one it asks in USD. The subagent's USD comes
 from `POST /v1/spend/estimate`, and so does what 1% of your window costs: with each estimate the
 plugin sends, per session on this machine, how many points the window moved and what the session
 spent over the same readings (two numbers each; or the rate you set with `VERNIER_USD_PER_PCT`).
@@ -109,6 +107,16 @@ in the background (`claude -p /usage`: no model call, no plugin loaded) for the 
 Dec 2026 only the interactive `/usage` screen shows the total, so the line does not. Behind a gateway with a spend
 limit, Claude Code passes that limit (`rate_limits.spend_limit`) and the line shows it instead:
 `spend USD 40.00 of 100`.
+
+## Several accounts on one machine
+
+A terminal on a team plan, the Desktop app on a personal plan, `claude -p` scripts on an API key,
+a second login under `CLAUDE_CONFIG_DIR`, Bedrock, Vertex or a gateway: each session is counted
+under its own account and billing type, and what one account's sessions learn (window readings,
+what 1% costs, the `/usage` page) is never shown for another. The status line names it
+(`plan team`, `API key`, `cloud`, `gateway`), and on a key, cloud or gateway the session's USD is
+marked `(billed)`: real money, not a measure of plan use. How it works, and how to check which
+account a session was counted under: [docs/accounts.md](docs/accounts.md).
 
 ## Tested end to end
 

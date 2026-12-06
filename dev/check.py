@@ -110,6 +110,54 @@ def entry_points() -> None:
         check(r.returncode == 0 and '"id": 1' in r.stdout.replace('"id":1', '"id": 1'), "MCP server answers initialize")
 
 
+def accounts_matrix() -> None:
+    """Several accounts on one computer, one state folder, the real scripts as Claude Code runs
+    them: what a session on one account learns must never be shown in a session on another
+    (docs/accounts.md). The terminal's account has its week used up; each other configuration
+    starts a subagent and must get its own account's answer."""
+    import time
+
+    api = http.server.HTTPServer(("127.0.0.1", 0), FakeApi)
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    key = "sk-ant-api03-" + "x" * 40 + "MADEUPKEYTAIL0000000"  # made up; only its last 20 characters matter
+    with tempfile.TemporaryDirectory() as tmp:
+        cc = Path(tmp) / "cc"
+        cc.mkdir()
+        (cc / ".claude.json").write_text(json.dumps({
+            "oauthAccount": {"accountUuid": "team-account", "organizationType": "claude_team"},
+            "customApiKeyResponses": {"rejected": [key[-20:]], "approved": []},
+        }))
+        base = {k: x for k, x in os.environ.items() if not k.startswith(("VERNIER_", "CLAUDE_PLUGIN_OPTION_", "CLAUDE_CODE_", "ANTHROPIC_"))}
+        base.update({"VERNIER_STATE_DIR": tmp, "CLAUDE_CONFIG_DIR": str(cc), "VERNIER_API_URL": f"http://127.0.0.1:{api.server_port}",
+                     "VERNIER_API_KEY": "vk_check", "VERNIER_API_TIMEOUT_S": "1", "VERNIER_USAGE_PAGE": "off"})
+        terminal = {**base, "CLAUDE_CODE_ENTRYPOINT": "cli", "ANTHROPIC_API_KEY": key}  # key rejected: on the plan
+        status = {"session_id": "team-1", "model": {"id": "claude-opus-5-5", "display_name": "Opus"}, "cost": {"total_cost_usd": 5.0},
+                  "rate_limits": {"five_hour": {"used_percentage": 0, "resets_at": time.time() + 3600},
+                                  "seven_day": {"used_percentage": 100, "resets_at": time.time() + 86400}}}
+        r = run(SCRIPTS[1], json.dumps(status), terminal)
+        check("plan team" in r.stdout and "7d 100%" in r.stdout, f"accounts: the terminal on the team plan, key rejected ({r.stdout.strip()})")
+
+        def start_subagent(env: dict, session: str) -> str:
+            inp = {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Agent", "prompt_id": "p1",
+                   "tool_input": {"subagent_type": "Explore", "prompt": "medium: look around"}}
+            return run(SCRIPTS[0], json.dumps(inp), env).stdout
+
+        cases = [
+            ("a second terminal session on the team login", {**terminal}, "team-2", ["used up"], []),
+            ("Desktop on the team account", {**base, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop", "CLAUDE_CODE_ACCOUNT_UUID": "team-account"}, "d-team", ["used up"], []),
+            ("Desktop on a personal account", {**base, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop", "CLAUDE_CODE_ACCOUNT_UUID": "personal-account"}, "d-personal", ["not visible here"], ["used up", "% of your"]),
+            ("claude -p with the rejected key (bills the key)", {**base, "CLAUDE_CODE_ENTRYPOINT": "sdk-cli", "ANTHROPIC_API_KEY": key}, "script", ["billed to your API key"], ["used up", "% of your"]),
+            ("a second login (CLAUDE_CONFIG_DIR)", {**base, "CLAUDE_CONFIG_DIR": str(Path(tmp) / "cc2"), "CLAUDE_CODE_ENTRYPOINT": "cli"}, "second", ["cannot tell which account"], ["used up"]),
+            ("Bedrock", {**base, "CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1"}, "cloud", ["billed to your cloud (bedrock) account"], ["used up"]),
+            ("a gateway", {**base, "ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "https://gw.example"}, "gw", ["billed through your gateway"], ["used up"]),
+        ]
+        (Path(tmp) / "cc2").mkdir()
+        for name, env, session, must, never in cases:
+            out = start_subagent(env, session)
+            bad = [m for m in must if m not in out] + [f"not {n}" for n in never if n in out]
+            check(not bad, f"accounts: {name}" + (f": {bad} in {out[:160]}" if bad else ""))
+
+
 def names_exist() -> None:
     sys.path.insert(0, str(ROOT / "hooks"))
     import vernier_spend
@@ -141,6 +189,7 @@ def repo_rules() -> None:
 def main() -> int:
     unit_tests()
     entry_points()
+    accounts_matrix()
     names_exist()
     repo_rules()
     print(f"\n{'all checks passed' if not FAILED else f'{len(FAILED)} check(s) failed'}")
