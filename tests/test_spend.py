@@ -54,7 +54,7 @@ def login(tmp: str, account: str, org_type: str = "claude_max", rejected=(), app
 class SpendTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        env = {"VERNIER_STATE_DIR": self.tmp.name, "CLAUDE_CONFIG_DIR": self.tmp.name + "/cc", "VERNIER_USAGE_PAGE": "off"}
+        env = {"VERNIER_STATE_DIR": self.tmp.name, "CLAUDE_CONFIG_DIR": self.tmp.name + "/cc", "VERNIER_USAGE_PAGE": "off", "VERNIER_API_KEY": "vk_test"}
         self.env = mock.patch.dict(os.environ, env, clear=False)
         self.env.start()
         for k in ("VERNIER_MODE", "VERNIER_USD_PER_PCT", "VERNIER_SPEND_CAP_USD", "VERNIER_LIMIT_ASK_AT"):
@@ -77,6 +77,31 @@ class SpendTest(unittest.TestCase):
     def agent(self, session="s1", **ti):
         return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Agent",
                 "tool_input": {"subagent_type": "Explore", "prompt": "look around", **ti}}
+
+    def test_without_a_vernier_key_it_says_what_is_lost_and_how_to_fix_it(self):
+        os.environ.pop("VERNIER_API_KEY", None)
+        os.environ.pop("CLAUDE_PLUGIN_OPTION_API_KEY", None)
+        start = self.run_hook({"hook_event_name": "SessionStart", "session_id": "s1"})["systemMessage"]
+        for words in ("no Vernier key is set", "not forecast", "Still working without it", "/signup", "/plugin configure vernier@vernier"):
+            self.assertIn(words, start)
+        with mock.patch.object(v, "api_estimate", side_effect=AssertionError("no call without a key")):
+            first = self.run_hook(self.agent())
+            again = self.run_hook(self.agent())
+        self.assertIn("no Vernier key is set", first["systemMessage"])
+        self.assertIsNone(again)  # said once per session
+
+    def test_without_a_key_a_used_up_window_still_asks_before_every_subagent(self):
+        os.environ.pop("VERNIER_API_KEY", None)
+        st = status("s1", 0, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": 2_000_000_000}
+        v.save_gauge(st)
+        with mock.patch.object(v, "api_estimate", side_effect=AssertionError("no call without a key")):
+            first = self.run_hook(self.agent())
+            again = self.run_hook(self.agent())
+        for out in (first, again):
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+            self.assertIn("used up", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("/signup", first["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_sends_each_sessions_window_move_and_spend(self):
         v.save_gauge(status("s1", 10, 1.0), now=time.time() - 60)
@@ -361,6 +386,7 @@ class SpendTest(unittest.TestCase):
         self.assertIn("against your cap USD 3.00", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_installed_settings_are_read_and_enforce_is_the_default(self):
+        os.environ.pop("VERNIER_API_KEY", None)  # the installed setting counts when no variable is set
         os.environ.update(CLAUDE_PLUGIN_OPTION_API_KEY="vk_x", CLAUDE_PLUGIN_OPTION_ASK_AT="70")
         try:
             self.assertEqual(v.env("VERNIER_API_KEY"), "vk_x")
