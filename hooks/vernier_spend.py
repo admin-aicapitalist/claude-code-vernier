@@ -608,6 +608,9 @@ def hold(session_id: str, call: str, prompt_id: str | None = None) -> None:
     write_json(state_dir() / "held.json", rows)
 
 
+RETURN_TOOLS = {"SubagentHandback"}  # how a subagent hands its result back (seen Dec 6, e2e 94013)
+
+
 def subagent_log(inp: dict) -> Path | None:
     """The subagent's own session log, beside the parent's: <session>/subagents/agent-<id>.jsonl."""
     parent = inp.get("transcript_path")
@@ -618,8 +621,9 @@ def subagent_log(inp: dict) -> Path | None:
 
 
 def call_outcome(log: Path | None, tool_use_id: str | None) -> str | None:
-    """"refused" when the person said no to this call (Claude Code records the rejection as its
-    result), "ran" when it has any other result, None when the log has no result for it yet."""
+    """"ran" when the call has a result that is not an error, "refused" when its result is an error
+    (a no, in whatever words Claude Code or a permission tool put it; a tool that failed after a yes
+    reads the same, and costs one more question), None when the log has no result for it yet."""
     if not log or not tool_use_id:
         return None
     try:
@@ -635,9 +639,7 @@ def call_outcome(log: Path | None, tool_use_id: str | None) -> str | None:
             continue
         for b in content if isinstance(content, list) else []:
             if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == tool_use_id:
-                text = json.dumps(b.get("content"))
-                refused = b.get("is_error") and any(s in text for s in ("was rejected", "was denied", "hook error", "Vernier spend check"))
-                return "refused" if refused else "ran"
+                return "refused" if b.get("is_error") else "ran"
     return None
 
 

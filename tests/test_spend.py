@@ -267,7 +267,7 @@ class SpendTest(unittest.TestCase):
 
         got = [call(i) for i in (1, 2, 3)]
         got.append(call(4))
-        result("t4", "Permission for this tool use was denied. The tool use was rejected.", True)  # no
+        result("t4", "The person said no.", True)  # a no, in a permission tool's words
         got.append(call(5))
         result("t5", "file 5")  # yes
         got += [call(6), call(7)]

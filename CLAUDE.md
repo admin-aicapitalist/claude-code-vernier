@@ -15,3 +15,7 @@ The `vernier` plugin for Claude Code. This repo is public: write everything in i
   against a fake API, checks that every `v.<name>` they call exists, and the repo rules. The
   pre-push hook runs it; turn the hook on once per clone with `git config core.hooksPath .githooks`.
   Never push past a failure.
+- Public claims get an e2e case. When a reply on an issue (or a README line) says the plugin does
+  something, `e2e/cases/` has a case for it, run with real Claude Code (`python3 e2e/run.py
+  <case>`), and the reply links its report in `e2e/results/`. Run it on the version before the fix
+  too: the pair is the proof. Say what was not tested.

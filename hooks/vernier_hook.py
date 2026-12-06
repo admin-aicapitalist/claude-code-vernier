@@ -63,6 +63,8 @@ def subagent_calls(inp: dict) -> dict | None:
     question to the person, so in a mode that may not show questions every call past the limit is
     refused, with word to stop and return what it has. (Until 0.7.5 only one call in each `limit`
     was asked or refused, and a subagent that went on anyway was let through: checked Dec 6.)"""
+    if inp.get("tool_name") in v.RETURN_TOOLS:  # handing back what it found: never counted or stopped
+        return None
     limit = calls_limit()
     sid = inp.get("session_id") or "unknown"
     key = f"{sid}:{inp['agent_id']}"
