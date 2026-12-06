@@ -132,6 +132,25 @@ class SpendTest(unittest.TestCase):
         self.assertIsNone(v.gauge("desktop-2", str(logs / "other.jsonl")))
         self.assertIsNotNone(v.gauge("terminal-2", None))  # the same login
 
+    def test_a_desktop_session_borrows_only_when_its_log_names_the_account(self):
+        cc = Path(self.tmp.name) / "cc"
+        cc.mkdir(exist_ok=True)
+        (cc / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "team"}}))
+        st = status("terminal", 10, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": time.time() + 86400}
+        v.save_gauge(st)
+        logs = Path(self.tmp.name)
+        (logs / "d1.jsonl").write_text(json.dumps({"type": "user", "entrypoint": "claude-desktop"}) + "\n")
+        self.assertIsNone(v.gauge("desktop-unknown", str(logs / "d1.jsonl")))  # account unknown
+        (logs / "d2.jsonl").write_text(json.dumps({"type": "user", "entrypoint": "claude-desktop", "ownerAccountUuid": "team"}) + "\n")
+        self.assertEqual(v.gauge("desktop-team", str(logs / "d2.jsonl"))["windows"]["seven_day"]["pct"], 100)
+        legacy = v.read_json(v.state_dir() / "gauge-last.json", {})
+        legacy.pop("account")
+        v.write_json(v.state_dir() / "gauge-last.json", legacy)
+        self.assertIsNone(v.gauge("desktop-team-2", str(logs / "d2.jsonl")))  # an untagged reading
+        (logs / "c.jsonl").write_text(json.dumps({"type": "user", "entrypoint": "cli"}) + "\n")
+        self.assertIsNotNone(v.gauge("terminal-2", str(logs / "c.jsonl")))  # terminals share the login
+
     def test_a_borrowed_window_past_its_reset_is_dropped(self):
         st = status("s1", 50, 1.0, resets=time.time() - 60)
         st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": time.time() + 86400}

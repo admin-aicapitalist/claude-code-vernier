@@ -145,6 +145,32 @@ def model_id(raw: str | None) -> str:
 
 
 # ---------- the gauge (written by the status line) ----------
+def session_facts(transcript: str | None) -> dict:
+    """What a session's own log says about it: the account (ownerAccountUuid, which only some
+    Desktop sessions record) and where it runs (entrypoint: "cli", "claude-desktop", ...)."""
+    out: dict = {}
+    if not transcript:
+        return out
+    try:
+        with open(transcript, errors="replace") as f:
+            for _, line in zip(range(400), f):
+                if '"ownerAccountUuid"' not in line and '"entrypoint"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("ownerAccountUuid") and "owner" not in out:
+                    out["owner"] = row["ownerAccountUuid"]
+                if row.get("entrypoint") and "entrypoint" not in out:
+                    out["entrypoint"] = row["entrypoint"]
+                if len(out) == 2:
+                    break
+    except OSError:
+        pass
+    return out
+
+
 def account_key(transcript: str | None) -> str | None:
     """A short hash of the account a session runs on, or None when it cannot be told. A session
     log from the Desktop app records its account (ownerAccountUuid); otherwise it is the login
@@ -164,6 +190,8 @@ def account_key(transcript: str | None) -> str | None:
                             break
         except (OSError, ValueError):
             pass
+    if not owner and session_facts(transcript).get("entrypoint") == "claude-desktop":
+        return None  # the Desktop app may be on another account than the terminal's login
     if not owner:
         conf = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
         owner = ((read_json(conf, {}) or {}).get("oauthAccount") or {}).get("accountUuid")
@@ -221,6 +249,12 @@ def gauge(session_id: str | None, transcript: str | None = None) -> dict | None:
     if g is None:  # a new session: the account's window is shared, the last reading still says it
         g = read_json(d / "gauge-last.json", None)
         mine = account_key(transcript)
+        desktop = session_facts(transcript).get("entrypoint") == "claude-desktop"
+        if g and desktop and (not mine or g.get("account") != mine):
+            # the Desktop app has no status line, so every reading here is a terminal's; borrow
+            # one only when this session's log names the same account (Dec 6: the founder's
+            # Desktop sessions on his own account were told the team account's week was used up)
+            return None
         if g and g.get("account") and mine and g["account"] != mine:
             return None  # saved by a session on another account: its windows are not this one's
         if g:
