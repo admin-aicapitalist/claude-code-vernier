@@ -169,7 +169,7 @@ def session_start(inp: dict) -> dict | None:
     elif line == "other":
         parts.append("you have your own status line; /vernier:setup switches it to Vernier's")
     if not v.env("VERNIER_API_KEY"):
-        parts.append("no API key yet: run /plugin configure vernier@vernier")
+        parts.append(key_help())
     v.log({"event": "session_start", "session_id": inp.get("session_id")})
     return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
 
@@ -250,6 +250,18 @@ def cap_marks(inp: dict, g: dict) -> dict | None:
     return None
 
 
+def key_help(rejected: bool = False) -> str:
+    """What a missing or refused Vernier key costs the person, and how to fix it, in one message."""
+    signup = v.env("VERNIER_API_URL").rstrip("/") + "/signup"
+    head = "your Vernier key was not accepted (wrong or revoked)" if rejected else "no Vernier key is set"
+    return (
+        f"{head}, so subagent costs are not forecast before they start and what 1% of your window "
+        f"costs is not learned. Still working without it: the status line, the window warnings and "
+        f"the call limits. To fix: get a free key at {signup}, then run /plugin configure "
+        f"vernier@vernier and paste it (or set VERNIER_API_KEY)"
+    )
+
+
 def billed_to() -> str:
     """How this session's USD is paid, said with the dollars: real money on a key, cloud or
     gateway; list price as a measure on a plan whose windows the plugin cannot see."""
@@ -291,11 +303,14 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     cheaper = v.CHEAPER.get(model)
     if cheaper:
         parts.append({**v.subagent_part(ti, session_model, cheaper), "name": "cheaper"})
+    if not v.env("VERNIER_API_KEY"):  # no call that can only fail; say why once per session
+        v.log({"event": "no_key", "session_id": sid})
+        return {"systemMessage": f"Vernier spend check: {key_help()}."} if v.first_time(f"no-key:{sid}") else None
     try:
         est = v.api_estimate(parts)
     except urllib.error.HTTPError as e:
         why = {
-            401: "the API key was not accepted: run /plugin configure vernier@vernier",
+            401: key_help(rejected=True),
             429: "a plan or rate limit was reached: ask Claude to show your Vernier account",
         }.get(e.code, f"the API answered {e.code}")
         v.log({"event": "api_error", "session_id": sid, "status": e.code})
