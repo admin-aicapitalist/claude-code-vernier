@@ -138,7 +138,7 @@ def session_start(inp: dict) -> dict | None:
     g = v.gauge(inp.get("session_id"), inp.get("transcript_path"))
     mode = "enforce" if enforce() else "shadow"
     cap = v.env("VERNIER_SPEND_CAP_USD")
-    parts = [f"on ({mode})"]
+    parts = [f"on ({mode})", account_line()]
     if g and g.get("windows"):
         fh = g["windows"].get("five_hour")
         if fh:
@@ -150,10 +150,16 @@ def session_start(inp: dict) -> dict | None:
         parts.append(f"{'already past' if past else 'asks before'} the {ask_at():.0f}% mark")
     elif cap:
         parts.append(f"spend cap USD {float(cap):.2f}")
+    elif v.account().get("billing") != "subscription":
+        parts.append(f"asks in USD{billed_to()}")
+    elif v.account().get("entrypoint") == "claude-desktop":
+        parts.append("the Desktop app gives the plugin no window numbers, so it asks in USD")
     else:
         parts.append("window not seen yet (the status line reports it after the first answer)")
     rate, src = v.known_rate()
-    if rate:
+    if v.account().get("billing") != "subscription":
+        pass  # no plan window to measure
+    elif rate:
         parts.append(f"1% of the window ~ USD {rate:.2f} list price ({src})")
     else:
         parts.append("still learning what 1% of your window costs")
@@ -242,6 +248,33 @@ def cap_marks(inp: dict, g: dict) -> dict | None:
             v.log({"event": "cap", "session_id": sid, "usd": g["cost_usd"]})
             return say(msg, ask=True)
     return None
+
+
+def billed_to() -> str:
+    """How this session's USD is paid, said with the dollars: real money on a key, cloud or
+    gateway; list price as a measure on a plan whose windows the plugin cannot see."""
+    a = v.account()
+    return {
+        "api": ", billed to your API key",
+        "cloud": f", billed to your {a.get('label', 'cloud')} account",
+        "gateway": ", billed through your gateway",
+        "subscription": " at list price (this account's plan windows are not visible here)",
+    }.get(a.get("billing"), " at list price (cannot tell which account this session runs on)")
+
+
+def account_line() -> str:
+    """For the session start: which account the check counts this session under."""
+    a = v.account()
+    where = {
+        "host": "the Desktop app's account",
+        "login": "the claude.ai login",
+        "oauth_token": "an OAuth token (CLAUDE_CODE_OAUTH_TOKEN)",
+        "api_key": "an API key",
+        "api_key_helper": "an API key (apiKeyHelper)",
+    }.get(a.get("source"), a.get("source") or "")
+    if a.get("billing") == "unknown":
+        return "cannot tell which account this session runs on, so nothing is shared with other sessions"
+    return f"counted under {a.get('label') or a.get('billing')} ({where}, account {a.get('key')})"
 
 
 def windows_of(g: dict | None) -> dict:
@@ -340,7 +373,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     spent = (g or {}).get("cost_usd", 0.0) + earlier_usd
     after = spent + usd["expected"]
     msg = (
-        f"{who}: about USD {usd['expected']:.2f} ({usd['low']:.2f} to {usd['high']:.2f}); "
+        f"{who}: about USD {usd['expected']:.2f} ({usd['low']:.2f} to {usd['high']:.2f}){billed_to()}; "
         f"session so far USD {spent:.2f}, after this about USD {after:.2f}"
         + (f" against your cap USD {cap:.2f}." if cap else ".")
     )

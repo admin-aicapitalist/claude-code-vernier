@@ -22,7 +22,11 @@ import statistics
 import time
 import urllib.error
 import urllib.request
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vernier_account as acct  # noqa: E402
 
 PENDING_S = 180  # a subagent estimate counts as "not in the gauge yet" for this long
 ALIASES = {  # Agent tool `model` aliases -> model ids (current Claude 5 family)
@@ -91,7 +95,7 @@ def install_statusline() -> Path:
     dest = state_dir() / "bin"
     dest.mkdir(exist_ok=True)
     src = HERE.parent / "statusline" / "vernier_statusline.py"
-    for f in (src, HERE / "vernier_spend.py"):
+    for f in (src, HERE / "vernier_spend.py", HERE / "vernier_account.py"):
         shutil.copyfile(f, dest / f.name)
     return dest / src.name
 
@@ -134,9 +138,33 @@ def ensure_statusline() -> str:
     return "added"
 
 
+_ACCOUNT: dict | None = None
+
+
+def account() -> dict:
+    """This session's account and billing (vernier_account.who), worked out once per process."""
+    global _ACCOUNT
+    if _ACCOUNT is None:
+        _ACCOUNT = acct.who()
+    return _ACCOUNT
+
+
+def account_dir(key: str | None = None) -> Path | None:
+    """Where what the plugin learns about one account is kept; None when the account cannot be
+    told, and then nothing is kept or borrowed across sessions."""
+    key = key if key is not None else account().get("key")
+    if not key:
+        return None
+    d = state_dir() / "accounts" / key
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def log(event: dict) -> None:
+    a = account()
+    row = {"ts": round(time.time(), 1), **event, "account": a.get("key"), "billing": a.get("billing")}
     with open(state_dir() / "log.jsonl", "a") as f:
-        f.write(json.dumps({"ts": round(time.time(), 1), **event}) + "\n")
+        f.write(json.dumps(row) + "\n")
 
 
 def model_id(raw: str | None) -> str:
@@ -145,31 +173,6 @@ def model_id(raw: str | None) -> str:
 
 
 # ---------- the gauge (written by the status line) ----------
-def account_key(transcript: str | None) -> str | None:
-    """A short hash of the account a session runs on, or None when it cannot be told. A session
-    log from the Desktop app records its account (ownerAccountUuid); otherwise it is the login
-    Claude Code keeps in .claude.json. Readings of the plan's windows are per account, and two
-    accounts can be in use on one computer, so a reading is borrowed only on the same account.
-    Only the hash is kept."""
-    import hashlib
-
-    owner = None
-    if transcript:
-        try:
-            with open(transcript, errors="replace") as f:
-                for _, line in zip(range(200), f):
-                    if '"ownerAccountUuid"' in line:
-                        owner = json.loads(line).get("ownerAccountUuid")
-                        if owner:
-                            break
-        except (OSError, ValueError):
-            pass
-    if not owner:
-        conf = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
-        owner = ((read_json(conf, {}) or {}).get("oauthAccount") or {}).get("accountUuid")
-    return hashlib.sha256(str(owner).encode()).hexdigest()[:12] if owner else None
-
-
 def save_gauge(data: dict, now: float | None = None) -> dict:
     """Keep what the status line got; add a sample when a window's % moved."""
     now = now or time.time()
@@ -186,20 +189,30 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
         },
     }
     g["plan"] = "fixed" if g["windows"] else "tokens"
-    g["account"] = account_key(data.get("transcript_path"))
+    a = account()
+    g["account"], g["billing"] = a.get("key"), a.get("billing")
+    guessed_wrong = bool(g["windows"]) and a.get("billing") != "subscription"
+    if guessed_wrong:
+        # Claude Code sends windows only to a session on a plan: its word wins over the guess, and
+        # with the account unsure the reading stays with this session, shared with none
+        g["billing"], g["account"] = "subscription", None
+        if first_time(f"billing-mismatch:{g['session_id']}"):
+            log({"event": "billing_mismatch", "session_id": g["session_id"], "guessed": a.get("billing"), "source": a.get("source")})
     # what Claude Code sent besides the windows we read (extra usage fields, if it ever sends any)
     g["rate_limit_keys"] = sorted(rl)
     d = state_dir()
     sid = g["session_id"] or "unknown"
     old = read_json(d / f"gauge-{sid}.json", {})
     write_json(d / f"gauge-{sid}.json", g)
-    write_json(d / "gauge-last.json", g)
+    home = None if guessed_wrong else account_dir()
+    if home:
+        write_json(home / "gauge-last.json", g)
     fh = g["windows"].get("five_hour")
     ofh = (old.get("windows") or {}).get("five_hour")
     # past 100% the window stops moving while the spend goes on (extra usage): no sample then
     moved = fh and (not ofh or ofh["pct"] != fh["pct"] or old.get("cost_usd") != g["cost_usd"])
-    if moved and fh["pct"] < 100:
-        with open(d / "samples.jsonl", "a") as f:
+    if moved and fh["pct"] < 100 and home:
+        with open(home / "samples.jsonl", "a") as f:
             f.write(
                 json.dumps(
                     {
@@ -216,13 +229,13 @@ def save_gauge(data: dict, now: float | None = None) -> dict:
 
 
 def gauge(session_id: str | None, transcript: str | None = None) -> dict | None:
+    """This session's own reading, else the last reading saved by a session on the same account
+    (the windows are the account's), else None. Never another account's."""
     d = state_dir()
     g = read_json(d / f"gauge-{session_id or 'unknown'}.json", None)
-    if g is None:  # a new session: the account's window is shared, the last reading still says it
-        g = read_json(d / "gauge-last.json", None)
-        mine = account_key(transcript)
-        if g and g.get("account") and mine and g["account"] != mine:
-            return None  # saved by a session on another account: its windows are not this one's
+    if g is None:
+        home = account_dir()
+        g = read_json(home / "gauge-last.json", None) if home else None
         if g:
             now = time.time()
             windows = {k: w for k, w in (g.get("windows") or {}).items() if not w.get("resets_at") or float(w["resets_at"]) > now}
@@ -232,8 +245,11 @@ def gauge(session_id: str | None, transcript: str | None = None) -> dict | None:
 
 def samples() -> list[dict]:
     out = []
+    home = account_dir()
+    if not home:
+        return out
     try:
-        with open(state_dir() / "samples.jsonl") as f:
+        with open(home / "samples.jsonl") as f:
             for line in f:
                 try:
                     out.append(json.loads(line))
@@ -272,7 +288,8 @@ def known_rate() -> tuple[float | None, str]:
     forced = env_float("VERNIER_USD_PER_PCT", 0)
     if forced > 0:
         return forced, "set by hand"
-    r = read_json(state_dir() / "rate.json", {})
+    home = account_dir()
+    r = read_json(home / "rate.json", {}) if home else {}
     if not r.get("usd_per_pct"):
         return None, ""
     return r["usd_per_pct"], f"learned from {r.get('sessions', 0)} session(s)"
@@ -282,9 +299,10 @@ def keep_rate(window: dict | None) -> float | None:
     """The API's rate from an estimate answer, kept for the session start and the marks."""
     if not window or not window.get("usd_per_pct"):
         return None
-    if window.get("source") == "learned":
+    home = account_dir()
+    if window.get("source") == "learned" and home:
         write_json(
-            state_dir() / "rate.json",
+            home / "rate.json",
             {"usd_per_pct": window["usd_per_pct"], "sessions": window.get("sessions", 0)},
         )
     return window["usd_per_pct"]
@@ -754,9 +772,16 @@ def parse_usage(text: str) -> dict:
     return out
 
 
+def reads_usage_page() -> bool:
+    """`claude -p /usage` answers for the stored login of this config folder (from a Desktop hook
+    too: seen Dec 6), so its page is this session's only when the session runs on that login."""
+    login = acct.login_account(plan_env())
+    return bool(login) and login["key"] == account().get("key")
+
+
 def usage_page() -> dict:
-    """The last reading of /usage (read_usage), or {} when none."""
-    return read_json(state_dir() / "usage.json", {})
+    """The last /usage reading of this session's account, or {} when none or not this account's."""
+    return read_json(account_dir() / "usage.json", {}) if reads_usage_page() else {}
 
 
 def read_usage() -> None:
@@ -780,8 +805,9 @@ def read_usage() -> None:
             )
         except (OSError, subprocess.SubprocessError):
             return
-    if r.returncode == 0 and "used" in r.stdout:
-        write_json(state_dir() / "usage.json", {"ts": time.time(), **parse_usage(r.stdout)})
+    login = acct.login_account(plan_env())
+    if r.returncode == 0 and "used" in r.stdout and login:
+        write_json(account_dir(login["key"]) / "usage.json", {"ts": time.time(), **parse_usage(r.stdout)})
 
 
 def extra_since(session_id: str, cost_usd: float) -> float:
@@ -798,7 +824,7 @@ def extra_since(session_id: str, cost_usd: float) -> float:
 def plan_env() -> dict:
     """The environment for `claude -p /usage` on the claude.ai login: without the variables that
     put Claude Code on an API key instead."""
-    drop = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+    drop = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN")
     return {k: x for k, x in os.environ.items() if k not in drop}
 
 
@@ -808,10 +834,10 @@ def read_usage_soon(used_up: bool) -> None:
     import subprocess
     import sys
 
-    if env("VERNIER_USAGE_PAGE").lower() == "off":
+    if env("VERNIER_USAGE_PAGE").lower() == "off" or not reads_usage_page():
         return
     every = USAGE_EVERY_OUT_S if used_up else USAGE_EVERY_S
-    p = state_dir() / "usage-started.json"
+    p = account_dir() / "usage-started.json"
     if time.time() - read_json(p, {}).get("ts", 0) < every:
         return
     write_json(p, {"ts": time.time()})

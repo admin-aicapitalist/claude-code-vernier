@@ -55,6 +55,17 @@ def main() -> int:
         return 0
     name = (data.get("model") or {}).get("display_name") or g["model"]
     bits = [name]
+    try:
+        a = v.account()
+        billing = g.get("billing") or a.get("billing")
+        if billing == "subscription":  # Claude Code's windows say plan, whatever was guessed
+            label = a.get("label") if a.get("billing") == "subscription" and a.get("label") else "plan"
+        else:
+            label = a.get("label")
+        if label:
+            bits.append(label)
+    except Exception:  # a broken part never blanks the line
+        billing = None
     for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
         w = g["windows"].get(key)
         if w:
@@ -63,7 +74,8 @@ def main() -> int:
         bits += extra_usage(data, g)
     except Exception:  # a broken part never blanks the line
         pass
-    bits.append(f"session cost USD {g['cost_usd']:.2f}")
+    paid = billing in ("api", "cloud", "gateway")  # real money, not a measure of plan use
+    bits.append(f"session cost USD {g['cost_usd']:.2f}" + (" (billed)" if paid else ""))
     try:
         rate, _ = v.known_rate()  # what 1% of the window costs, as the API last said
     except Exception:  # a broken part never blanks the line

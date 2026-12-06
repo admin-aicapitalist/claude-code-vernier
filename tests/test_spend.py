@@ -35,6 +35,22 @@ def fake_estimate(parts, cap_usd=None):
     return {"parts": out, "window": {"usd_per_pct": rate, "sessions": 0, "source": "given" if rate else "not yet learned"}}
 
 
+ACCOUNT_VARS = (
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_ORGANIZATION_UUID", "CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_SUBSCRIPTION_TYPE",
+    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR",
+)
+
+
+def login(tmp: str, account: str, org_type: str = "claude_max", rejected=(), approved=()) -> None:
+    """A stored claude.ai login (and answers about an API key) in the test's config folder."""
+    cc = Path(tmp) / "cc"
+    cc.mkdir(exist_ok=True)
+    conf = {"oauthAccount": {"accountUuid": account, "organizationType": org_type}, "customApiKeyResponses": {"rejected": list(rejected), "approved": list(approved)}}
+    (cc / ".claude.json").write_text(json.dumps(conf))
+    v._ACCOUNT = None
+
+
 class SpendTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -43,6 +59,10 @@ class SpendTest(unittest.TestCase):
         self.env.start()
         for k in ("VERNIER_MODE", "VERNIER_USD_PER_PCT", "VERNIER_SPEND_CAP_USD", "VERNIER_LIMIT_ASK_AT"):
             os.environ.pop(k, None)
+        for k in list(os.environ):  # the account comes only from what each test sets
+            if k in ACCOUNT_VARS or k.startswith("CLAUDE_CODE_USE_"):
+                os.environ.pop(k)
+        login(self.tmp.name, "test-account")
 
     def tearDown(self):
         self.env.stop()
@@ -86,8 +106,8 @@ class SpendTest(unittest.TestCase):
 
     def test_the_status_line_shows_credits_when_a_window_is_used_up(self):
         import subprocess
-        v.write_json(v.state_dir() / "usage.json", {"ts": time.time(), "credits": {"spent": 389.11, "limit": 900.0}, "weeks": {}})
-        v.write_json(v.state_dir() / "usage-started.json", {"ts": time.time()})  # no background read here
+        v.write_json(v.account_dir() / "usage.json", {"ts": time.time(), "credits": {"spent": 389.11, "limit": 900.0}, "weeks": {}})
+        v.write_json(v.account_dir() / "usage-started.json", {"ts": time.time()})  # no background read here
         st = status("s1", 0, 10.0)
         st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": 2_000_100_000}
         out = subprocess.run(
@@ -104,7 +124,7 @@ class SpendTest(unittest.TestCase):
 
     def test_a_per_model_week_used_up_counts(self):
         import subprocess
-        v.write_json(v.state_dir() / "usage.json", {"ts": time.time(), "credits": {"spent": 5.0, "limit": 100.0}, "weeks": {"Fable": 100.0}})
+        v.write_json(v.account_dir() / "usage.json", {"ts": time.time(), "credits": {"spent": 5.0, "limit": 100.0}, "weeks": {"Fable": 100.0}})
         out = subprocess.run(
             [sys.executable, str(ROOT / "statusline" / "vernier_statusline.py")],
             input=json.dumps(status("s1", 10, 1.0)), capture_output=True, text=True, env=os.environ, timeout=20,
@@ -117,20 +137,6 @@ class SpendTest(unittest.TestCase):
             input=json.dumps(st), capture_output=True, text=True, env=os.environ, timeout=20,
         )
         self.assertIn("spend USD 40.00 of 100", out.stdout)
-
-    def test_a_reading_is_borrowed_only_on_the_same_account(self):
-        cc = Path(self.tmp.name) / "cc"
-        cc.mkdir(exist_ok=True)
-        (cc / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "team"}}))
-        st = status("terminal", 10, 1.0)
-        st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": time.time() + 86400}
-        v.save_gauge(st)  # a terminal session: no account in its log, so the login's
-        logs = Path(self.tmp.name)
-        (logs / "same.jsonl").write_text(json.dumps({"type": "user", "ownerAccountUuid": "team"}) + "\n")
-        (logs / "other.jsonl").write_text(json.dumps({"type": "user", "ownerAccountUuid": "personal"}) + "\n")
-        self.assertEqual(v.gauge("desktop-1", str(logs / "same.jsonl"))["windows"]["seven_day"]["pct"], 100)
-        self.assertIsNone(v.gauge("desktop-2", str(logs / "other.jsonl")))
-        self.assertIsNotNone(v.gauge("terminal-2", None))  # the same login
 
     def test_a_borrowed_window_past_its_reset_is_dropped(self):
         st = status("s1", 50, 1.0, resets=time.time() - 60)
@@ -431,7 +437,7 @@ class SpendTest(unittest.TestCase):
         v.save_gauge(status("s1", 99, 1.0), now=time.time() - 60)
         v.save_gauge(status("s1", 100, 3.0), now=time.time() - 30)
         v.save_gauge(status("s1", 100, 9.0))
-        pcts = [json.loads(x)["pct"] for x in (Path(self.tmp.name) / "samples.jsonl").read_text().splitlines()]
+        pcts = [json.loads(x)["pct"] for x in (v.account_dir() / "samples.jsonl").read_text().splitlines()]
         self.assertNotIn(100.0, pcts)
 
     def test_a_broken_api_never_stops_a_tool(self):
