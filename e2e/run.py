@@ -9,6 +9,8 @@ Needs `claude` logged in. The Vernier API is faked (as in dev/check.py): these c
 plugin, not the forecast. Standard library only.
 """
 
+from __future__ import annotations
+
 import argparse
 import datetime
 import importlib.util

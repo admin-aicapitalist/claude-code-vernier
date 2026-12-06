@@ -7,6 +7,8 @@ past its end every question is allowed.
 E2E_ASKED: a file each question and its answer are appended to, one JSON row each.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys

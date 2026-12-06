@@ -118,13 +118,19 @@ class SpendTest(unittest.TestCase):
         )
         self.assertIn("spend USD 40.00 of 100", out.stdout)
 
-    def test_a_reading_is_borrowed_only_on_the_same_credentials(self):
+    def test_a_reading_is_borrowed_only_on_the_same_account(self):
+        cc = Path(self.tmp.name) / "cc"
+        cc.mkdir(exist_ok=True)
+        (cc / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "team"}}))
         st = status("terminal", 10, 1.0)
         st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": time.time() + 86400}
-        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-terminal"}):
-            v.save_gauge(st)
-            self.assertEqual(v.gauge("another-terminal-session")["windows"]["seven_day"]["pct"], 100)
-        self.assertIsNone(v.gauge("desktop"))  # no key set: maybe another account, so nothing borrowed
+        v.save_gauge(st)  # a terminal session: no account in its log, so the login's
+        logs = Path(self.tmp.name)
+        (logs / "same.jsonl").write_text(json.dumps({"type": "user", "ownerAccountUuid": "team"}) + "\n")
+        (logs / "other.jsonl").write_text(json.dumps({"type": "user", "ownerAccountUuid": "personal"}) + "\n")
+        self.assertEqual(v.gauge("desktop-1", str(logs / "same.jsonl"))["windows"]["seven_day"]["pct"], 100)
+        self.assertIsNone(v.gauge("desktop-2", str(logs / "other.jsonl")))
+        self.assertIsNotNone(v.gauge("terminal-2", None))  # the same login
 
     def test_a_borrowed_window_past_its_reset_is_dropped(self):
         st = status("s1", 50, 1.0, resets=time.time() - 60)

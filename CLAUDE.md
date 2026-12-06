@@ -7,7 +7,8 @@ The `vernier` plugin for Claude Code. This repo is public: write everything in i
 - No em dashes. Product name: Vernier API. The two kinds of checks are "code checks" and "model
   checks".
 - Standard library only (hooks, status line, MCP server): the plugin runs on whatever `python3` the
-  person has.
+  person has, down to Python 3.9 (macOS's own `python3`): every module starts with
+  `from __future__ import annotations`, and no syntax newer than 3.9.
 - Keep `README.md` in step with the code: every `VERNIER_*` setting the hooks read is in its table,
   and the version in `.claude-plugin/plugin.json` matches `.claude-plugin/marketplace.json`.
 - Before every push (and so every pull request): `python3 dev/check.py`. It runs the unit tests,
