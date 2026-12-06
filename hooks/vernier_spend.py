@@ -608,6 +608,61 @@ def hold(session_id: str, call: str, prompt_id: str | None = None) -> None:
     write_json(state_dir() / "held.json", rows)
 
 
+def subagent_log(inp: dict) -> Path | None:
+    """The subagent's own session log, beside the parent's: <session>/subagents/agent-<id>.jsonl."""
+    parent = inp.get("transcript_path")
+    if not parent or not inp.get("agent_id"):
+        return None
+    p = Path(parent)
+    return p.parent / p.stem / "subagents" / f"agent-{inp['agent_id']}.jsonl"
+
+
+def call_outcome(log: Path | None, tool_use_id: str | None) -> str | None:
+    """"refused" when the person said no to this call (Claude Code records the rejection as its
+    result), "ran" when it has any other result, None when the log has no result for it yet."""
+    if not log or not tool_use_id:
+        return None
+    try:
+        lines = log.read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if tool_use_id not in line:
+            continue
+        try:
+            content = (json.loads(line).get("message") or {}).get("content")
+        except ValueError:
+            continue
+        for b in content if isinstance(content, list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == tool_use_id:
+                text = json.dumps(b.get("content"))
+                refused = b.get("is_error") and any(s in text for s in ("was rejected", "was denied", "hook error", "Vernier spend check"))
+                return "refused" if refused else "ran"
+    return None
+
+
+def past_allowance(key: str, n: int, limit: int, log: Path | None) -> bool:
+    """True when call n of a subagent is past what it may make: the first `limit`, plus `limit`
+    more for each call past it the person let run."""
+    r = read_json(state_dir() / "allowance.json", {}).get(key) or {}
+    ok_until = r.get("ok_until", limit)
+    if r.get("asked") and call_outcome(log, r["asked"]) == "ran":
+        ok_until = r["asked_n"] + limit - 1  # a yes: this many more, counting the call let run
+        rows = read_json(state_dir() / "allowance.json", {})
+        rows[key] = {"ts": time.time(), "ok_until": ok_until}
+        write_json(state_dir() / "allowance.json", rows)
+    return n > ok_until
+
+
+def asked_call(key: str, n: int, tool_use_id: str | None) -> None:
+    """Remember the call past the limit just asked about (or refused), to read the answer later."""
+    p = state_dir() / "allowance.json"
+    rows = {k: r for k, r in read_json(p, {}).items() if time.time() - r["ts"] < 7 * 86400}
+    r = rows.get(key) or {}
+    rows[key] = {"ts": time.time(), "ok_until": r.get("ok_until", n - 1), "asked": tool_use_id, "asked_n": n}
+    write_json(p, rows)
+
+
 def tally(name: str, key: str, item: str | None = None, keep_s: float = 7 * 86400) -> int:
     """How many distinct items were seen under `key` (an item seen again counts once: a held call
     made again after the person's yes is the same call); without an item, a plain counter."""
