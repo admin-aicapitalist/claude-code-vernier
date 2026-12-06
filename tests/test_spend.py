@@ -90,6 +90,19 @@ class SpendTest(unittest.TestCase):
         self.assertIn("no Vernier key is set", first["systemMessage"])
         self.assertIsNone(again)  # said once per session
 
+    def test_without_a_key_a_used_up_window_still_asks_before_every_subagent(self):
+        os.environ.pop("VERNIER_API_KEY", None)
+        st = status("s1", 0, 1.0)
+        st["rate_limits"]["seven_day"] = {"used_percentage": 100, "resets_at": 2_000_000_000}
+        v.save_gauge(st)
+        with mock.patch.object(v, "api_estimate", side_effect=AssertionError("no call without a key")):
+            first = self.run_hook(self.agent())
+            again = self.run_hook(self.agent())
+        for out in (first, again):
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+            self.assertIn("used up", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("/signup", first["hookSpecificOutput"]["permissionDecisionReason"])
+
     def test_sends_each_sessions_window_move_and_spend(self):
         v.save_gauge(status("s1", 10, 1.0), now=time.time() - 60)
         v.save_gauge(status("s1", 14, 3.0))
