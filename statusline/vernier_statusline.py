@@ -61,7 +61,7 @@ def main() -> int:
         bits += extra_usage(data, g)
     except Exception:  # a broken part never blanks the line
         pass
-    bits.append(f"USD {g['cost_usd']:.2f} list")
+    bits.append(f"session cost USD {g['cost_usd']:.2f}")
     try:
         rate, _ = v.known_rate()  # what 1% of the window costs, as the API last said
     except Exception:  # a broken part never blanks the line

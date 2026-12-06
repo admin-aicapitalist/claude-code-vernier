@@ -90,6 +90,11 @@ The status line: a plugin cannot set it, so the start hook keeps a copy of the s
 on the first tool call after a mid-session install); `/vernier:setup` replaces someone else's
 status line, after asking.
 
+It reads, for example, `Opus | 5h 1% (resets 16:30) | 7d 3% | session cost USD 37.81 | 1% ~ USD
+1.85`. The session cost is what Claude Code reports for the whole session so far (it carries on
+across a resumed or compacted session), at API list prices: on a plan it is a measure of use, not a
+bill, except on extra usage, which is billed at those prices.
+
 Once any limit is used up (the five-hour window, the week, or a per-model week such as Fable's),
 Claude Code goes on with extra usage (when it is turned on), billed at API prices, while the line
 can read 0% for the five-hour window. The line then says so: `extra usage (in use; this session
