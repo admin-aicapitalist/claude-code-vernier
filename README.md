@@ -106,6 +106,11 @@ Dec 2026 only the interactive `/usage` screen shows the total, so the line does 
 limit, Claude Code passes that limit (`rate_limits.spend_limit`) and the line shows it instead:
 `spend USD 40.00 of 100`.
 
+## Tested end to end
+
+What this plugin says it does on public Claude Code issues is checked with real Claude Code and a
+real model in [`e2e/`](e2e/README.md), with the reports, including the runs that failed before a fix.
+
 ## Your numbers, in Claude Code
 
 Ask Claude in plain words, for example "how many Vernier checks have I used this month?", "what
