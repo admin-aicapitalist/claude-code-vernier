@@ -19,7 +19,7 @@ Where the money goes, per agent type: [aicapitalist.net/cost](https://www.aicapi
 
 ## Install (Claude Code)
 
-Get a free key at the [sign-up page](https://vernier-api-4sut5e5a6q-ez.a.run.app/signup), then in a Claude Code session:
+Get a free key at the [sign-up page](https://api.aicapitalist.net/signup), then in a Claude Code session:
 
 ```
 /plugin marketplace add admin-aicapitalist/claude-code-vernier
