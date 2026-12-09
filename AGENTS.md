@@ -1,0 +1,46 @@
+# AGENTS.md: installing Vernier for Claude Code
+
+For an AI agent setting this plugin up for a person. What it does: before a subagent starts, it
+checks what the subagent will cost (share of the five-hour and weekly window on Pro, Max or Team
+plans, or USD on pay per token) and asks the person before one would take a window past 80%.
+Details: [README.md](README.md).
+
+## 1. The key (the person does this)
+
+The plugin needs a free Vernier API key (starts with `vk_`). Sign-up is by email, so ask the
+person to get one at https://vernier-api-4sut5e5a6q-ez.a.run.app/signup?s=agents-md and paste it
+to you. Do not try to sign up on their behalf.
+
+## 2. Install (shell, no prompts)
+
+```sh
+claude plugin marketplace add admin-aicapitalist/claude-code-vernier
+claude plugin install vernier@vernier
+echo '{"api_key":"vk_..."}' | claude plugin configure vernier@vernier --values-stdin
+```
+
+Then restart Claude Code. Every other option has a default. To check: `claude plugin configure
+vernier@vernier --json` lists `api_key` as configured.
+
+Inside a Claude Code session the same is `/plugin marketplace add admin-aicapitalist/claude-code-vernier`,
+then `/plugin install vernier@vernier` (it asks for the key), then `/vernier:setup` for the status line.
+
+## 3. Options
+
+Set them the same way (`--values-stdin` with a JSON object; options left out keep their values):
+
+| Option | Default | |
+|---|---|---|
+| `api_key` | | required, the person's key |
+| `mode` | `enforce` | `shadow`: notes only, never asks or stops |
+| `ask_at` | `80` | % of a window at which it asks |
+| `subagents_per_prompt` | `5` | subagents one prompt may start before it asks; `0`: never |
+| `subagent_calls` | `100` | tool calls one subagent may make before it asks; `0`: never |
+| `api_url` | the hosted API | leave as it is |
+
+Environment variables (`VERNIER_*`) for scripts and CI are in the README's settings table.
+
+## Plans
+
+Free: the spend check with no monthly limit, plus 10,000 other checks a month. Paid: EUR 25 a
+month. Our own 30-day agent bill, run by run: https://www.aicapitalist.net/cost
