@@ -2,6 +2,21 @@
 
 The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API.
 
+## What agent runs cost
+
+30 days of the maintainers' own agent fleet (2026-11-09 to 2026-12-09, API list prices):
+
+| 30-day bill | Agent runs | Typical run | Worst single run |
+| ---: | ---: | ---: | ---: |
+| **$2,758** | 592 | $0.68 | **$652** |
+
+1 run in 10 costs 10x the typical run or more, and those runs are 74% of the bill. The spend
+check forecasts a subagent's cost before it starts:
+
+![Cost forecast, tested on 119 held-out subagent runs it never saw: 96% never under-forecast by more than 2x, 65% within 2x of the real cost, 74% inside the range it gave, Spearman 0.47](docs/img/cost-forecast.png)
+
+Where the money goes, per agent type: [aicapitalist.net/cost](https://www.aicapitalist.net/cost?s=github-readme). Data as of 2026-12-09.
+
 ## Install (Claude Code)
 
 Get a free key at the [sign-up page](https://vernier-api-4sut5e5a6q-ez.a.run.app/signup), then in a Claude Code session:
