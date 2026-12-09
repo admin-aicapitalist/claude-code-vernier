@@ -8,7 +8,7 @@ Details: [README.md](README.md).
 ## 1. The key (the person does this)
 
 The plugin needs a free Vernier API key (starts with `vk_`). Sign-up is by email, so ask the
-person to get one at https://vernier-api-4sut5e5a6q-ez.a.run.app/signup?s=agents-md and paste it
+person to get one at https://api.aicapitalist.net/signup?s=agents-md and paste it
 to you. Do not try to sign up on their behalf.
 
 ## 2. Install (shell, no prompts)
@@ -39,6 +39,14 @@ Set them the same way (`--values-stdin` with a JSON object; options left out kee
 | `api_url` | the hosted API | leave as it is |
 
 Environment variables (`VERNIER_*`) for scripts and CI are in the README's settings table.
+
+## Other MCP clients
+
+Without Claude Code's hooks, the checks are also a remote MCP server (in the MCP Registry as
+`net.aicapitalist/vernier`): `https://mcp.aicapitalist.net/v1/mcp`, streamable HTTP, header
+`X-API-Key` with the same key. Tools: `vernier_estimate_spend`, `vernier_check_action`,
+`vernier_account`, `vernier_recent_verdicts`. These check what the client sends; the plugin's
+plan-window readings stay with the plugin.
 
 ## Plans
 
