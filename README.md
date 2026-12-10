@@ -41,7 +41,34 @@ run of its own) and **by model**. Each table adds up to the same total. When an 
 run costs twice its own usual or more today, the report flags it, and so does the next session's
 start message, so the expensive one shows up the same day.
 
-SPEND_EXAMPLE
+From the e2e run below (two `claude -p` runs on Haiku, each with a subagent that Claude Code ran
+in the background):
+
+```
+Spend today (since 2026-12-10 00:00), from this machine's Claude Code transcripts
+Total $0.0063 at list price; 11 model responses; prices: Vernier API.
+Tokens: 24.6k in, 145.9k cache reads, 1.3k out.
+
+By agent                           runs       in   cached     out        USD  share
+main                                  2    15.4k   106.7k     548    $0.0044    70%
+Explore                               1     4.1k    21.9k     500    $0.0010    16%
+general-purpose                       1     5.0k    17.4k     219    $0.0009    14%
+
+By run (session or background task) runs       in   cached     out        USD  share
+f9cb8053 claude -p, project           1     9.1k    51.9k     293    $0.0025    39%
+12db4300 claude -p, project           1     6.3k    54.7k     255    $0.0019    31%
+f9cb8053/afc6c9 Explore (bg)          1     4.1k    21.9k     500    $0.0010    16%
+12db4300/a07664 general-purpose (     1     5.0k    17.4k     219    $0.0009    14%
+
+By model                           runs       in   cached     out        USD  share
+claude-haiku-5-5                      4    24.6k   145.9k    1.3k    $0.0063   100%
+
+Flag: nothing today at 2x its usual or more.
+USD is list price (on a plan, what the same usage would cost on the API).
+```
+
+For each run, the report matched Claude Code's own cost for it to four decimal places
+([e2e report](e2e/results/2026-12-10-spend_breakdown-0.9.0.md)).
 
 - It is read from Claude Code's own transcripts on this machine (every model response logs its
   tokens), each response once. Nothing about your usage is sent anywhere: only the price list is
