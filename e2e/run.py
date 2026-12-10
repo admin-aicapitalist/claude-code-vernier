@@ -174,6 +174,108 @@ def run_account_arm(case, arm: dict, plugin: Path, api_port: int, state: Path) -
         return {"arm": arm["name"], "got": got, "told": said[:400], "wrong": wrong, "cost_usd": out.get("total_cost_usd"), "billed_as": out.get("total_cost_usd")}
 
 
+def mcp_call(plugin: Path, env: dict, name: str, args: dict) -> dict:
+    """One tool call to the plugin's MCP server, over stdio as Claude Code makes it."""
+    msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}},
+    ]
+    r = subprocess.run([sys.executable, str(plugin / "mcp" / "vernier_mcp.py")], input="".join(json.dumps(m) + "\n" for m in msgs),
+                       env=env, capture_output=True, text=True, timeout=120)
+    out = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
+    res = next((o for o in out if o.get("id") == 2), {})
+    return res.get("result") or {"isError": True, "content": [{"text": json.dumps(res.get("error") or r.stderr[-300:])}]}
+
+
+def run_spend(case, plugin: Path, api_port: int) -> list[dict]:
+    """The case's runs with real Claude Code, then the plugin's report on their transcripts only
+    (copied to a folder of their own), with the Vernier API's real prices when VERNIER_E2E_PRICES_KEY
+    is set (only the price list is fetched), else tokens only."""
+    import shutil
+
+    projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    results: list[dict] = []
+    with tempfile.TemporaryDirectory(prefix="vernier-e2e-") as tmp:
+        tmp = Path(tmp)
+        proj, state, copied = tmp / "project", tmp / "state", tmp / "history"
+        proj.mkdir()
+        state.mkdir()
+        for name, body in case.FILES.items():
+            (proj / name).write_text(body)
+        env = {k: x for k, x in os.environ.items() if not k.startswith(("VERNIER_", "CLAUDE_PLUGIN_OPTION_"))}
+        env.update({"VERNIER_API_URL": f"http://127.0.0.1:{api_port}", "VERNIER_API_KEY": "vk_e2e", "VERNIER_STATE_DIR": str(state),
+                    "VERNIER_USAGE_PAGE": "off", "VERNIER_MODE": "shadow"})
+        for run in case.RUNS:
+            cmd = ["claude", "-p", run["prompt"], "--model", "haiku", "--output-format", "json", "--permission-mode", "bypassPermissions",
+                   "--setting-sources", "project", "--strict-mcp-config", "--plugin-dir", str(plugin)]
+            r = subprocess.run(cmd, cwd=proj, env=env, capture_output=True, text=True, timeout=900)
+            try:
+                out = json.loads(r.stdout)
+            except ValueError:
+                results.append({"arm": run["name"], "error": f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-300:]}"})
+                continue
+            sid = out["session_id"]
+            time.sleep(3)  # the last lines of a background subagent's log
+            for main in projects.glob(f"*/{sid}.jsonl"):
+                dest = copied / main.parent.name
+                dest.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(main, dest / main.name)
+                if (main.parent / sid).is_dir():
+                    shutil.copytree(main.parent / sid, dest / sid, dirs_exist_ok=True)
+            metas = [json.loads(p.read_text()) for p in copied.glob(f"*/{sid}/subagents/*.meta.json")]
+            results.append({"arm": run["name"], "session": sid, "cost_usd": out.get("total_cost_usd") or 0.0, "answer": str(out.get("result", ""))[:200],
+                            "subagents": [(m.get("agentType"), m.get("requestShape") == "background") for m in metas], "run": run})
+        prices_key = os.environ.get("VERNIER_E2E_PRICES_KEY", "")
+        rep_env = {**env, "VERNIER_HISTORY_DIR": str(copied), "VERNIER_STATE_DIR": str(tmp / "report-state")}
+        if prices_key:
+            rep_env.update({"VERNIER_API_URL": os.environ.get("VERNIER_E2E_PRICES_URL", "https://api.aicapitalist.net"), "VERNIER_API_KEY": prices_key})
+        else:
+            rep_env.update({"VERNIER_API_KEY": ""})
+        data = mcp_call(plugin, rep_env, "vernier_spend_breakdown", {"period": "today", "format": "json"})
+        text = mcp_call(plugin, rep_env, "vernier_spend_breakdown", {"period": "today"})
+        # what a person sees: the slash command in a real session, on the same transcripts
+        cmd = ["claude", "-p", "/vernier:spend today", "--model", "haiku", "--output-format", "json", "--permission-mode", "bypassPermissions",
+               "--setting-sources", "project", "--plugin-dir", str(plugin)]
+        slash_env = {**rep_env, "CLAUDE_PLUGIN_OPTION_API_KEY": rep_env["VERNIER_API_KEY"], "CLAUDE_PLUGIN_OPTION_API_URL": rep_env["VERNIER_API_URL"]}
+        r = subprocess.run(cmd, cwd=proj, env=slash_env, capture_output=True, text=True, timeout=600)
+        try:
+            slash = str(json.loads(r.stdout).get("result", ""))
+        except ValueError:
+            slash = f"(claude exited {r.returncode}: {(r.stderr or r.stdout)[-300:]})"
+    for res in results:
+        res.setdefault("wrong", [])
+    if data.get("isError"):
+        why = data["content"][0]["text"][:300]
+        return results + [{"arm": "the report", "error": f"the plugin gave no report: {why}. `/vernier:spend today` answered: {slash[:400]}"}]
+    b = json.loads(data["content"][0]["text"])
+    report_text = json.loads(text["content"][0]["text"])["text"] if not text.get("isError") else text["content"][0]["text"]
+    wrong: list[str] = []
+    total = b["total"]
+    for table in ("by_agent", "by_run", "by_model"):
+        for k in ("tokens_in", "tokens_cached", "tokens_out"):
+            if sum(x[k] for x in b[table]) != total[k]:
+                wrong.append(f"{table} {k} does not add up to the total")
+        if total["usd"] is not None and abs(sum(x["usd"] for x in b[table]) - total["usd"]) > 1e-6 * len(b[table]):
+            wrong.append(f"{table} USD does not add up to the total")
+    agents = {x["name"] for x in b["by_agent"]}
+    for res in results:
+        if res.get("error"):
+            continue
+        run = res["run"]
+        if run["expect_agent"] not in [a for a, _ in res["subagents"]]:
+            wrong.append(f"{res['arm']}: the model started no {run['expect_agent']} subagent, so it was not tested")
+        elif run["expect_agent"] not in agents:
+            wrong.append(f"{res['arm']}: no {run['expect_agent']} row in the report")
+        mine = [x for x in b["by_run"] if x["name"].startswith(res["session"][:8])]
+        if not mine:
+            wrong.append(f"{res['arm']}: no row for the run")
+        if run.get("expect_background") and not any(x["kind"] == "background" for x in mine):
+            wrong.append(f"{res['arm']}: the background subagent is not a run of its own")
+        res["report_usd"] = round(sum(x["usd"] or 0 for x in mine), 4) if total["usd"] is not None else None
+        res["wrong"] = []
+    return results + [{"arm": "the report", "wrong": wrong, "report": report_text, "slash": slash, "prices": b["prices"]}]
+
+
 def subagent_messages(session_id: str | None, proj: Path) -> list[str]:
     """What the plugin's hook said in the session (its messages are recorded in the session log)."""
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
@@ -206,6 +308,23 @@ def report(case, plugin: Path, results: list[dict], claude_version: str) -> str:
         lines.append("")
         if r.get("error"):
             lines += [r["error"], ""]
+            continue
+        if "session" in r:  # a spend run
+            subs = ", ".join(f"{a}{' (background)' if bg else ''}" for a, bg in r["subagents"]) or "none"
+            lines.append(f"Session `{r['session']}`; subagents the model started: {subs}.")
+            lines.append("")
+            usd = r.get("report_usd")
+            lines.append(f"Claude Code's own cost for the run: USD {r['cost_usd']:.4f}; the report's rows for it: "
+                         + (f"USD {usd:.4f}." if usd is not None else "tokens only (no prices)."))
+            lines.append("")
+            lines.append(f"The model's answer: {r['answer']}")
+            lines.append("")
+            continue
+        if "report" in r:  # the spend report
+            lines.append(f"Prices: {r['prices']}. The tool's text, as `/vernier:spend` shows it:")
+            lines += ["", "```", r["report"], "```", ""]
+            lines += [f"- {w}" for w in r["wrong"]] or ["Every table adds up to the total; each run and each subagent type has its row."]
+            lines += ["", "`claude -p \"/vernier:spend today\"` on the same transcripts, as a person sees it:", "", "````", r["slash"], "````", ""]
             continue
         if "got" in r:  # an account arm
             lines.append(f"Counted under: billing `{r['got']['billing']}`, account `{r['got']['account']}`.")
@@ -250,6 +369,8 @@ def main() -> int:
                 status = {**seed["status"], "rate_limits": {k: {**w, "resets_at": time.time() + w.pop("resets_in_s")} for k, w in json.loads(json.dumps(seed["status"]["rate_limits"])).items()}}
                 subprocess.run([sys.executable, str(plugin / "statusline" / "vernier_statusline.py")], input=json.dumps(status), env=env, capture_output=True, text=True, timeout=30)
             results = [run_account_arm(case, arm, plugin, api.server_port, Path(state)) for arm in case.ARMS]
+    elif getattr(case, "KIND", "") == "spend":
+        results = run_spend(case, plugin, api.server_port)
     else:
         results = [run_arm(case, arm, plugin, api.server_port) for arm in case.ARMS]
     text = report(case, plugin, results, claude_version)

@@ -22,3 +22,4 @@ version. Needs `claude` logged in; a run costs a few cents of Haiku.
 | Case | Issue | Claim | Reports |
 |---|---|---|---|
 | `issue_94013` | [#94013](https://github.com/anthropics/claude-code/issues/94013) | a background subagent past its tool call limit stays stopped until you approve | [0.7.5: FAIL](results/2026-12-06-issue_94013-0.7.5.md), [0.7.8: PASS](results/2026-12-06-issue_94013-0.7.8.md) |
+| `spend_breakdown` | [#26](https://github.com/admin-aicapitalist/claude-code-vernier/issues/26) | spend per agent and per run, each table adding up to the total, from real subagent runs | [0.8.2: FAIL](results/2026-12-10-spend_breakdown-0.8.2.md), [0.9.0: PASS](results/2026-12-10-spend_breakdown-0.9.0.md) |
