@@ -32,6 +32,58 @@ line (your plan's five-hour and weekly usage) if you have none; if you already h
 leaves it alone and `/vernier:setup` switches it. Change the key or settings later with
 `/plugin configure vernier@vernier`.
 
+## Spend per agent and per run
+
+`/vernier:spend` (or `/vernier:spend 5h`, `/vernier:spend 7d`) shows what Claude Code spent on this
+machine, split three ways: **by agent** (the main thread and each subagent type), **by run** (a
+session, interactive or `claude -p`, with the subagents it waited for; a background subagent is a
+run of its own) and **by model**. Each table adds up to the same total. When an agent type or a
+run costs twice its own usual or more today, the report flags it, and so does the next session's
+start message, so the expensive one shows up the same day.
+
+From the e2e run below (two `claude -p` runs on Haiku, each with a subagent that Claude Code ran
+in the background):
+
+```
+Spend today (since 2026-12-10 00:00), from this machine's Claude Code transcripts
+Total $0.0063 at list price; 11 model responses; prices: Vernier API.
+Tokens: 24.6k in, 145.9k cache reads, 1.3k out.
+
+By agent                           runs       in   cached     out        USD  share
+main                                  2    15.4k   106.7k     548    $0.0044    70%
+Explore                               1     4.1k    21.9k     500    $0.0010    16%
+general-purpose                       1     5.0k    17.4k     219    $0.0009    14%
+
+By run (session or background task) runs       in   cached     out        USD  share
+f9cb8053 claude -p, project           1     9.1k    51.9k     293    $0.0025    39%
+12db4300 claude -p, project           1     6.3k    54.7k     255    $0.0019    31%
+f9cb8053/afc6c9 Explore (bg)          1     4.1k    21.9k     500    $0.0010    16%
+12db4300/a07664 general-purpose (     1     5.0k    17.4k     219    $0.0009    14%
+
+By model                           runs       in   cached     out        USD  share
+claude-haiku-5-5                      4    24.6k   145.9k    1.3k    $0.0063   100%
+
+Flag: nothing today at 2x its usual or more.
+USD is list price (on a plan, what the same usage would cost on the API).
+```
+
+For each run, the report matched Claude Code's own cost for it to four decimal places
+([e2e report](e2e/results/2026-12-10-spend_breakdown-0.9.0.md)).
+
+- It is read from Claude Code's own transcripts on this machine (every model response logs its
+  tokens), each response once. Nothing about your usage is sent anywhere: only the price list is
+  fetched from the Vernier API, once a day, with your key. Without a key it shows tokens only.
+- USD is list price; a one-hour cache write is priced at twice the input price. On a plan (Pro,
+  Max, Team) it is what the same usage would cost on the API, and with the plugin's learned rate
+  the report gives the share of a five-hour window it equals. On the maintainers' own sessions the
+  report's total for a session came within 10% of the session cost Claude Code reports (a little
+  under it: some calls, such as compaction, do not log their usage).
+- The flag compares an agent type's day with its median day over the last 14 days it ran, and
+  the day's top run with the median earlier run of its kind (a background run with runs of its own
+  agent type); each needs 3 earlier days or runs.
+- Ask Claude in plain words too ("which subagent cost the most this week?"): the MCP tool
+  `vernier_spend_breakdown` answers.
+
 ## Spend check
 
 Before a subagent starts, what it will use:
@@ -96,6 +148,8 @@ a tool.
 | `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
 | `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show extra usage; `off` stops it |
+| `VERNIER_SPEND_FLAG` | `on` | the spend flag in the session start message; `off` stops it |
+| `VERNIER_SPEND_FLAG_X` | `2` | how many times its usual an agent type or run costs before it is flagged |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
 Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
@@ -150,6 +204,7 @@ server (`mcp/vernier_mcp.py`, standard library only) answers with your key:
 | `vernier_verdicts` | verdicts per agent and per check over a period (default the last 7 days) |
 | `vernier_recent_verdicts` | the latest verdicts: when, agent, tool, verdict, why |
 | `vernier_spend_history` | what the spend check estimated and asked on this machine (its local log) |
+| `vernier_spend_breakdown` | what was spent per agent, per run and per model on this machine (from the transcripts; only the price list is fetched) |
 
 ## Try it locally
 

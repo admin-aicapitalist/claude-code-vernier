@@ -170,6 +170,12 @@ def session_start(inp: dict) -> dict | None:
         parts.append("you have your own status line; /vernier:setup switches it to Vernier's")
     if not v.env("VERNIER_API_KEY"):
         parts.append(key_help())
+    if v.env("VERNIER_SPEND_FLAG").lower() != "off":
+        import vernier_breakdown
+
+        flag = vernier_breakdown.session_flag()
+        if flag:
+            parts.append(flag)
     v.log({"event": "session_start", "session_id": inp.get("session_id")})
     return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
 
@@ -358,7 +364,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     who = f"{part['name']} on {model}"
     plan = (g or {}).get("plan") or "tokens"
     windows = (g or {}).get("windows") or {}
-    event = {"event": "subagent", "session_id": sid, "model": model, "usd": usd, "plan": plan}
+    event = {"event": "subagent", "session_id": sid, "agent_type": part["agent"]["type"], "model": model, "usd": usd, "plan": plan}
 
     used_up = [w for w in windows.values() if w["pct"] >= 100]
     if plan == "fixed" and used_up:

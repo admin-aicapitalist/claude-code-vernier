@@ -7,7 +7,9 @@ check say today?" and it calls these tools:
   when they start again, and the upgrade link (GET /v1/account);
 - vernier_verdicts: verdicts per agent and per check over a period (GET /v1/stats);
 - vernier_recent_verdicts: the latest verdicts, one line each (GET /v1/receipts);
-- vernier_spend_history: what the spend check estimated and asked on this machine (its local log).
+- vernier_spend_history: what the spend check estimated and asked on this machine (its local log);
+- vernier_spend_breakdown: what was actually spent per agent, per run and per model, from Claude
+  Code's transcripts on this machine (read here; only the price list is fetched).
 
 Speaks MCP over stdio (one JSON-RPC message per line). The key comes from the plugin's settings.
 """
@@ -24,10 +26,11 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
+import vernier_breakdown  # noqa: E402
 import vernier_spend as v  # noqa: E402
 
 PROTOCOL = "2025-06-18"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 TOOLS = [
     {
@@ -75,6 +78,25 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"days": {"type": "number", "default": 1, "minimum": 0.1}},
+        },
+    },
+    {
+        "name": "vernier_spend_breakdown",
+        "description": "What Claude Code actually spent on this machine, per agent (the main thread "
+        "and each subagent type), per run (a session, a claude -p job, a background task) and per "
+        "model, in tokens and list-price USD; each table adds up to the same total. Flags an agent "
+        "type or run that cost at least twice its usual today. format text is a ready table to "
+        "show as is.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "period": {
+                    "type": "string",
+                    "description": "5h (the current five-hour window), today, 7d, <N>h or <N>d.",
+                    "default": "today",
+                },
+                "format": {"type": "string", "enum": ["text", "json"], "default": "text"},
+            },
         },
     },
 ]
@@ -169,11 +191,19 @@ def spend_history(args: dict) -> dict:
     }
 
 
+def spend_breakdown(args: dict) -> dict:
+    b = vernier_breakdown.breakdown(str(args.get("period") or "today"))
+    if (args.get("format") or "text") == "json":
+        return b
+    return {"text": vernier_breakdown.text(b)}
+
+
 HANDLERS = {
     "vernier_account": account,
     "vernier_verdicts": verdicts,
     "vernier_recent_verdicts": recent,
     "vernier_spend_history": spend_history,
+    "vernier_spend_breakdown": spend_breakdown,
 }
 
 

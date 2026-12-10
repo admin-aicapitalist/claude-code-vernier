@@ -162,7 +162,7 @@ def names_exist() -> None:
     sys.path.insert(0, str(ROOT / "hooks"))
     import vernier_spend
 
-    for script in SCRIPTS:
+    for script in SCRIPTS + [ROOT / "hooks" / "vernier_breakdown.py"]:
         tree = ast.parse(script.read_text())
         used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "v"}
         missing = sorted(n for n in used if not hasattr(vernier_spend, n))
@@ -173,7 +173,7 @@ def repo_rules() -> None:
     a = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
     b = [p.get("version") for p in json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["plugins"]]
     check(b == [a], f"plugin.json version {a} matches marketplace.json {b}")
-    code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py"])
+    code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py", ROOT / "hooks" / "vernier_breakdown.py"])
     readme = (ROOT / "README.md").read_text()
     read = sorted(set(re.findall(r'"(VERNIER_[A-Z_]+)"', code)) - {"VERNIER_"})
     missing = [s for s in read if s not in readme]
