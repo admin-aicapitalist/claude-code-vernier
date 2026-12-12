@@ -90,6 +90,8 @@ def entry_points() -> None:
             "SessionStart": {"hook_event_name": "SessionStart", "session_id": "s1"},
             "PreToolUse": {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Agent", "prompt_id": "p1", "tool_input": {"subagent_type": "Explore", "prompt": "medium: look around"}},
             "SubagentStop": {"hook_event_name": "SubagentStop", "session_id": "s1", "agent_type": "Explore"},
+            "UserPromptSubmit": {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": tmp, "prompt": "/ponytail-task-to-pr add a todo list"},
+            "Stop": {"hook_event_name": "Stop", "session_id": "s1"},
         }
         for event in events:
             r = run(SCRIPTS[0], json.dumps(inputs[event]), env)
@@ -162,7 +164,7 @@ def names_exist() -> None:
     sys.path.insert(0, str(ROOT / "hooks"))
     import vernier_spend
 
-    for script in SCRIPTS + [ROOT / "hooks" / "vernier_breakdown.py"]:
+    for script in SCRIPTS + [ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py"]:
         tree = ast.parse(script.read_text())
         used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "v"}
         missing = sorted(n for n in used if not hasattr(vernier_spend, n))
@@ -173,7 +175,7 @@ def repo_rules() -> None:
     a = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
     b = [p.get("version") for p in json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["plugins"]]
     check(b == [a], f"plugin.json version {a} matches marketplace.json {b}")
-    code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py", ROOT / "hooks" / "vernier_breakdown.py"])
+    code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py", ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py"])
     readme = (ROOT / "README.md").read_text()
     read = sorted(set(re.findall(r'"(VERNIER_[A-Z_]+)"', code)) - {"VERNIER_"})
     missing = [s for s in read if s not in readme]

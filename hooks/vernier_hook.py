@@ -1,6 +1,9 @@
 """Vernier's Claude Code hook: the spend check. Standard library only.
 
 SessionStart: says the check is on, and where the plan's windows stand.
+UserPromptSubmit: a prompt that runs a review-loop command (Ponytail's /ponytail-task-to-pr) gets
+a whole-loop forecast (vernier_loop.py); Stop: a finished loop is kept, to learn its rounds.
+PreToolUse on a review agent: the loop's round check (spent, left, findings), with the subagent's.
 PreToolUse on Agent / Task: estimates the subagent (POST /v1/spend/estimate) and, on a fixed plan,
 turns it into a share of the five-hour window with the USD per % learned on this machine; asks
 before the window (with subagents just started) would pass VERNIER_LIMIT_ASK_AT. On pay per token,
@@ -22,6 +25,7 @@ made again within 10 minutes goes through. A broken check never stops a tool: th
 from __future__ import annotations
 
 import hashlib
+import re
 
 import json
 import sys
@@ -30,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vernier_spend as v  # noqa: E402
+import vernier_loop as loops  # noqa: E402
 
 SUBAGENT_TOOLS = ("Agent", "Task")
 # permission modes where a hook's "ask" may never reach the person (auto: settled with no prompt
@@ -426,6 +431,43 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
     return say(msg + week_msg + fan_msg + (" Run it?" if ask else ""), ask=ask)
 
 
+def loop_note(text: str) -> str:
+    return text if text.endswith(".") else text + "."
+
+
+def with_loop(out: dict | None, extra: dict | None) -> dict | None:
+    """The subagent check's answer with the review loop's round check added: one message, an ask
+    when either asks. A held (denied) call stays as it is."""
+    if not extra:
+        return out
+    hso = (out or {}).get("hookSpecificOutput") or {}
+    if hso.get("permissionDecision") == "deny":
+        return out
+    asked = hso.get("permissionDecision") == "ask"
+    prior = hso.get("permissionDecisionReason") or (out or {}).get("systemMessage") or ""
+    prior = re.sub(r"^Vernier spend check(?: \(shadow, would ask\))?: ", "", prior)
+    prior = prior.replace(" Run it?", "")
+    msg = " ".join(x for x in (loop_note(extra["message"]), prior) if x)
+    ask = asked or extra["ask"]
+    return say(msg + (" Go on?" if ask else ""), ask=ask)
+
+
+def prompt_submit(inp: dict) -> dict | None:
+    """UserPromptSubmit: a prompt that runs a review-loop command gets the whole-loop forecast
+    (shown, and given to Claude as context so it can say it). A prompt cannot be asked about, so
+    over the mark it says so and the first review agent asks."""
+    g = v.gauge(inp.get("session_id"), inp.get("transcript_path"))
+    try:
+        f = loops.on_prompt(inp, g)
+    except urllib.error.HTTPError as e:
+        v.log({"event": "api_error", "session_id": inp.get("session_id"), "status": e.code})
+        return {"systemMessage": f"Vernier review loop forecast skipped: the API answered {e.code}."}
+    if not f:
+        return None
+    text = "Vernier spend check: " + loop_note(f["message"]) + (" Past your ask mark: the first review agent will ask." if f["ask"] else "")
+    return {"systemMessage": text, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
+
+
 def main() -> int:
     try:
         inp = json.load(sys.stdin)
@@ -436,6 +478,10 @@ def main() -> int:
         event = inp.get("hook_event_name")
         if event == "SessionStart":
             out = session_start(inp)
+        elif event == "UserPromptSubmit":
+            out = prompt_submit(inp)
+        elif event == "Stop":
+            loops.on_stop(inp)
         elif event == "SubagentStop":
             v.stop_work(inp.get("session_id") or "unknown", inp.get("agent_type"))
         elif event == "PreToolUse":
@@ -460,7 +506,12 @@ def main() -> int:
             if inp.get("agent_id"):  # a tool call made inside a subagent
                 out = subagent_calls(inp)
             if out is None and inp.get("tool_name") in SUBAGENT_TOOLS:
-                out = subagent(inp, g)
+                try:
+                    extra = loops.on_agent(inp, g)
+                except Exception as e:  # the loop check fails open: the subagent check still runs
+                    v.log({"event": "loop_error", "error": f"{type(e).__name__}: {e}"[:300]})
+                    extra = None
+                out = with_loop(subagent(inp, g), extra)
                 decision = ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
                 if decision == "deny":  # held: it did not start
                     ti = inp.get("tool_input") or {}
