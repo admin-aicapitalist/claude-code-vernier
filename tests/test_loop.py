@@ -111,7 +111,7 @@ class LoopTest(unittest.TestCase):
         p = loops.rounds_prior("r")
         self.assertEqual(p["expected"], 3)
         self.assertEqual(p["low"], 1)  # any loop can end at its first review
-        self.assertIn("4 finished loops", p["source"])
+        self.assertIn("last 4 review loops", p["source"])
 
     def test_whole_loop_is_write_plus_rounds_of_review_and_fix(self):
         f = loops.forecast(100, "claude-sonnet-5-5", None, "r")
@@ -160,8 +160,9 @@ class LoopTest(unittest.TestCase):
     # ---------- a whole loop ----------
     def test_command_forecast_then_round_checks_then_history(self):
         out = hook.prompt_submit({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/w/r", "transcript_path": str(self.transcript), "prompt": "/ponytail-task-to-pr https://github.com/o/r/issues/1"})
-        self.assertIn("whole loop about", out["systemMessage"])
-        self.assertIn("flat prior", out["systemMessage"])
+        self.assertIn("the whole loop should cost about", out["systemMessage"])
+        self.assertNotRegex(out["systemMessage"], r"\d%? to \d")  # the expected cost only, no range
+        self.assertIn("a guess until 3 review loops", out["systemMessage"])
         self.assertIn("additionalContext", out["hookSpecificOutput"])
         self.spend(3)
         self.assertIsNone(self.agent_call(1, "t1"))  # round 1: counted, nothing to compare yet
@@ -188,7 +189,8 @@ class LoopTest(unittest.TestCase):
         self.log(response(self.n, time.time(), inp=2_000_000))  # USD 6: over the 4.875 expected
         r2 = self.agent_call(2, "t2")
         self.assertTrue(r2["ask"])
-        self.assertIn("Over the expected forecast", r2["message"])
+        self.assertIn("over its forecast", r2["message"])
+        self.assertNotRegex(r2["message"], r"\d to \d")
 
     def test_asks_when_findings_do_not_drop(self):
         hook.prompt_submit({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/w/r", "transcript_path": str(self.transcript), "prompt": "/ponytail-task-to-pr do it"})
