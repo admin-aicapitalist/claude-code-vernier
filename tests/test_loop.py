@@ -107,6 +107,7 @@ class LoopTest(unittest.TestCase):
         v.write_json(Path(self.tmp.name) / "loops-history.json", [{"repo": "r", "rounds": n} for n in (2, 3, 3, 4)])
         p = loops.rounds_prior("r")
         self.assertEqual(p["expected"], 3)
+        self.assertEqual(p["low"], 1)  # any loop can end at its first review
         self.assertIn("4 finished loops", p["source"])
 
     def test_whole_loop_is_write_plus_rounds_of_review_and_fix(self):
@@ -118,7 +119,7 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(f["sources"]["review"], "the API's forecast for a general-purpose agent")
 
     def test_parts_come_from_finished_loops_once_there_is_one(self):
-        shape = {"steps": 4, "first": 15000, "out_per_step": 800}
+        shape = {"steps": 4, "first": 15000, "out_per_step": 800, "cache_share": 0.9}
         v.write_json(Path(self.tmp.name) / "loops-history.json", [{"repo": "r", "model": "claude-sonnet-5-5", "rounds": 4, "parts": {"write": {**shape, "steps": 9}, "review": shape, "fix": shape}}])
         sent = []
         with mock.patch.object(v, "api_estimate", side_effect=lambda parts, cap_usd=None: sent.append(parts) or fake_estimate(parts)):
@@ -127,6 +128,7 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(by["write"]["steps"], 9)
         self.assertEqual(by["review"]["prompt_tokens"], 15000)
         self.assertNotIn("agent", by["fix"])
+        self.assertEqual(by["fix"]["cache_share"], 0.9)
         self.assertIn("1 finished loop", f["sources"]["fix"])
         self.assertEqual(f["rounds"]["expected"], 5.5)  # rounds wait for 3 loops
 

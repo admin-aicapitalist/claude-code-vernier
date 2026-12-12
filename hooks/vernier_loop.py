@@ -198,7 +198,8 @@ def rounds_prior(repo: str | None) -> dict:
         return {"low": 1, "expected": (1 + MAX_ROUNDS) / 2, "high": MAX_ROUNDS, "source": f"flat prior 1 to {MAX_ROUNDS} (fewer than {LOOP_HISTORY_MIN} finished loops on this machine)"}
     n = sorted(r["rounds"] for r in use)
     q = statistics.quantiles(n, n=10, method="inclusive") if len(n) > 1 else [n[0]] * 9
-    return {"low": max(1, q[0]), "expected": statistics.median(n), "high": min(MAX_ROUNDS, max(q[-1], statistics.median(n))), "source": f"{len(n)} finished loops on this machine"}
+    # the low end is always one round: any loop can end at its first review
+    return {"low": 1, "expected": statistics.median(n), "high": min(MAX_ROUNDS, max(q[-1], statistics.median(n))), "source": f"{len(n)} finished loops on this machine"}
 
 
 LOOP_PART_MIN = 1  # finished loops before a part's steps and sizes are this machine's own
@@ -218,6 +219,7 @@ def learned_part(kind: str, model: str) -> dict | None:
         "steps": max(1, round(statistics.median(p["steps"] for p in ps))),
         "prompt_tokens": round(statistics.median(p["first"] for p in ps)),
         "output_tokens_per_step": round(statistics.median(p["out_per_step"] for p in ps)),
+        "cache_share": round(statistics.median(cs), 3) if (cs := [p["cache_share"] for p in ps if p.get("cache_share") is not None]) else None,
         "source": f"{len(use)} finished loop(s) on this machine",
     }
 
@@ -250,6 +252,8 @@ def parts(task_chars: int, review_chars: int, model: str, context: int | None) -
         known = learned_part(kind, model) or cold
         if known and known.get("prompt_tokens") and known.get("output_tokens_per_step"):
             part.update({k: known[k] for k in ("steps", "prompt_tokens", "output_tokens_per_step")})
+            if known.get("cache_share") is not None:
+                part["cache_share"] = known["cache_share"]
             sources[kind] = known["source"]
         else:
             chars = task_chars if kind == "write" else review_chars
@@ -514,6 +518,8 @@ def _shape(runs: list[list]) -> dict | None:
         "steps": statistics.median(len(r) for r in runs),
         "first": statistics.median(r[0][b.IN] + r[0][b.CW5] + r[0][b.CW1] + r[0][b.CR] for r in runs),
         "out_per_step": statistics.median(sum(x[b.OUT] for x in r) / len(r) for r in runs),
+        # the share of input read from the cache (the API assumes 80% until told)
+        "cache_share": statistics.median(sum(x[b.CR] for x in r) / max(sum(x[b.IN] + x[b.CW5] + x[b.CW1] + x[b.CR] for x in r), 1) for r in runs),
         "runs": len(runs),
     }
 
