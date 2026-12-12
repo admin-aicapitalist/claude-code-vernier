@@ -150,6 +150,7 @@ a tool.
 | `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show extra usage; `off` stops it |
 | `VERNIER_SPEND_FLAG` | `on` | the spend flag in the session start message; `off` stops it |
 | `VERNIER_SPEND_FLAG_X` | `2` | how many times its usual an agent type or run costs before it is flagged |
+| `VERNIER_LOOP_MODEL` | the session's | the model a review loop's forecast prices, when the session has not said yet (a new `claude -p` run) |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
 Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
@@ -176,6 +177,26 @@ in the background (`claude -p /usage`: no model call, no plugin loaded) for the 
 Dec 2026 only the interactive `/usage` screen shows the total, so the line does not. Behind a gateway with a spend
 limit, Claude Code passes that limit (`rate_limits.spend_limit`) and the line shows it instead:
 `spend USD 40.00 of 100`.
+
+## Review loops (Ponytail task-to-pr)
+
+Some tools run a loop no one watches: write the code, then a fresh agent reviews it and the main
+agent fixes what it found, round after round, until a reviewer finds nothing. Ponytail's
+`/ponytail-task-to-pr` does this for up to 10 rounds per task. The spend check forecasts the
+**whole loop**, not one reviewer at a time:
+
+- **Before the loop starts** (the prompt runs `/ponytail-task-to-pr`): the write turn, plus the rounds
+  times one review agent and one fix turn, as a share of your five-hour window and in USD at list
+  price, low to high. The rounds are learned from this machine's finished loops (median, 10th and
+  90th percentile); until 3 have finished it says it uses a flat prior of 1 to 10 rounds.
+- **At every round from the second**: what the loop has spent so far, what the rest should cost, and
+  the findings per round. It asks when the loop has spent more than its expected forecast, or when
+  the findings did not drop for two rounds.
+- Several loops open at once count together. Any other loop is found too: the second review agent on
+  the same PR or branch in one session starts the forecast for the rest.
+
+A real run is in [ponytail-vernier-example](https://github.com/admin-aicapitalist/ponytail-vernier-example):
+a todo app built by Ponytail, with the forecast against what each task and each round cost.
 
 ## Several accounts on one machine
 
