@@ -1,4 +1,4 @@
-"""Review loops (vernier_loop.py), with the API and the prices faked. Run: python3 -m unittest discover tests"""
+"""Review loops (vernier_loop.py), with the API and the prices faked. Run: uv run --no-project python -m unittest discover tests"""
 
 import json
 import os

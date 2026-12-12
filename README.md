@@ -238,7 +238,19 @@ dev/try-local.sh                        # asks (enforce)
 VERNIER_MODE=shadow dev/try-local.sh    # notes only
 ```
 
-Tests: `python3 -m unittest discover tests`.
+Tests: `uv run --no-project python -m unittest discover tests`.
+
+## Releases
+
+Each version is on npm as [`@aicapitalist/claude-code-vernier`](https://www.npmjs.com/package/@aicapitalist/claude-code-vernier),
+published from a tag by `dev/release.py`: it checks the tag out clean, runs `dev/check.py` on the
+newest Python and on 3.9, packs exactly the plugin's files (no install scripts), publishes, and
+then checks a copy installed from npm the way Claude Code runs it.
+
+```
+uv run --no-project python dev/release.py v0.11.0 --dry-run     # everything but the publish
+NPM_TOKEN=... uv run --no-project python dev/release.py v0.11.0
+```
 
 ## License
 

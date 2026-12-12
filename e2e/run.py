@@ -2,8 +2,8 @@
 project. The verdict comes from the subagent's own session log (which calls ran, which were
 refused), never from what the model says. Writes a report to e2e/results/.
 
-    python3 e2e/run.py issue_94013                          # the plugin in this checkout
-    python3 e2e/run.py issue_94013 --plugin-dir ../old      # another version, e.g. before a fix
+    uv run --no-project python e2e/run.py issue_94013                          # the plugin in this checkout
+    uv run --no-project python e2e/run.py issue_94013 --plugin-dir ../old      # another version, e.g. before a fix
 
 Needs `claude` logged in. The Vernier API is faked (as in dev/check.py): these cases test the
 plugin, not the forecast. Standard library only.

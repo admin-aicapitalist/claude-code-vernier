@@ -1,4 +1,4 @@
-"""The spend check's local side, with the API faked. Run: python3 -m unittest discover tests"""
+"""The spend check's local side, with the API faked. Run: uv run --no-project python -m unittest discover tests"""
 
 import io
 import json

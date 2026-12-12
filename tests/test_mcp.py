@@ -1,5 +1,5 @@
 """The MCP server: the handshake, the tool list, a tool call with the API faked, and its settings.
-Run: python3 -m unittest discover tests"""
+Run: uv run --no-project python -m unittest discover tests"""
 
 import os
 import sys
