@@ -60,7 +60,8 @@ def run(cmd: list[str], cwd: Path | None = None, quiet: bool = False) -> str:
 
 def versions(root: Path) -> dict:
     plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"]
-    market = [p.get("version") for p in json.loads((root / ".claude-plugin" / "marketplace.json").read_text())["plugins"]]
+    # the entries installed from this repo carry the version; the npm entry takes the latest
+    market = [p.get("version") for p in json.loads((root / ".claude-plugin" / "marketplace.json").read_text())["plugins"] if p.get("source") == "./"]
     package = json.loads((root / "package.json").read_text())["version"]
     return {"plugin.json": plugin, "marketplace.json": market[0] if len(market) == 1 else market, "package.json": package}
 
