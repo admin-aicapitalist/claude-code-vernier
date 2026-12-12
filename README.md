@@ -135,11 +135,24 @@ stops a tool.
 | `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show extra usage; `off` stops it |
 | `VERNIER_SPEND_FLAG` | `on` | the spend flag in the session start message; `off` stops it |
 | `VERNIER_SPEND_FLAG_X` | `2` | how many times its usual an agent type or run costs before it is flagged |
+| `VERNIER_SEND_RUNS` | `on` | run records (below); `off`: none are kept or sent |
 | `VERNIER_LOOP_MODEL` | the session's | the model a review loop's forecast prices, when the session has not said yet (a new `claude -p` run) |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
 Settings chosen at install reach the plugin as `CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` variable of
 the same meaning wins.
+
+### Run records
+
+To measure how close its forecasts come, the plugin keeps numbers about each finished subagent and
+review loop and sends them to the Vernier API in batches, with your key: the agent type (a built-in
+type, else `custom`), the model, how deep it ran and from where (the call tree), tokens per kind,
+the context size per step, steps, tool calls, start and end, the forecast it was given, and plugin
+and Claude Code versions. Sessions and runs are named by hashes salted on your machine. Never sent:
+prompts, descriptions, answers, tool names or inputs, file paths, folder or branch names, custom
+agent names. They wait in `outbox.jsonl` in the state folder, where you can read them, and go out
+at a session start once there are 50 or one is a day old; unsent ones are dropped after 30 days.
+`VERNIER_SEND_RUNS=off` stops it.
 
 ### Status line
 
