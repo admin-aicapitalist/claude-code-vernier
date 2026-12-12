@@ -293,10 +293,15 @@ def money(u: dict) -> str:
     return f"USD {u['expected']:.2f} list price ({u['low']:.2f} to {u['high']:.2f})"
 
 
+def pct(x: float) -> str:
+    """A share of the window: one decimal under 10%, so a small loop does not read as 0%."""
+    return f"{x:.1f}%" if x < 10 else f"{x:.0f}%"
+
+
 def share(u: dict, rate: float | None) -> str:
     if not rate:
         return ""
-    return f"about {u['expected'] / rate:.0f}% of your five-hour window ({u['low'] / rate:.0f}% to {u['high'] / rate:.0f}%), "
+    return f"about {pct(u['expected'] / rate)} of your five-hour window ({pct(u['low'] / rate)} to {pct(u['high'] / rate)}), "
 
 
 def others_left(key: str, rate: float | None) -> float:
@@ -444,9 +449,9 @@ def round_check(key: str, loop: dict, n: int, g: dict | None) -> dict:
     elif counts:
         trend = f" Findings last round: {counts[-1]}."
     over = loop["spent"] > f["expected"]
-    pct = f" ({loop['spent'] / rate:.0f}% of the window)" if rate else ""
+    used = f" ({pct(loop['spent'] / rate)} of the window)" if rate else ""
     msg = (
-        f"review loop round {n}: spent USD {loop['spent']:.2f} so far{pct} of a forecast USD {f['expected']:.2f} "
+        f"review loop round {n}: spent USD {loop['spent']:.2f} so far{used} of a forecast USD {f['expected']:.2f} "
         f"({f['low']:.2f} to {f['high']:.2f}); about USD {left:.2f} more expected "
         f"({exp_left_rounds:g} round(s) at about USD {per_round:.2f})." + trend
     )
