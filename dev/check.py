@@ -217,7 +217,9 @@ def pack_list(root: Path) -> set | None:
         return None
     if r.returncode != 0:
         return set()
-    return {f["path"] for f in json.loads(r.stdout)[0]["files"]}
+    data = json.loads(r.stdout)  # a list of one up to npm 11, a dict by package name from npm 12
+    info = data[0] if isinstance(data, list) else next(iter(data.values()))
+    return {f["path"] for f in info["files"]}
 
 
 def main() -> int:

@@ -72,9 +72,14 @@ def checks(root: Path) -> None:
         print("all checks passed")
 
 
+def pack_info(data) -> dict:
+    """`npm pack --json`: a list of one entry up to npm 11, a dict by package name from npm 12."""
+    return data[0] if isinstance(data, list) else next(iter(data.values()))
+
+
 def pack(root: Path, out: Path) -> Path:
     step("npm pack")
-    info = json.loads(run(["npm", "pack", "--json", "--ignore-scripts", "--pack-destination", str(out)], cwd=root, quiet=True))[0]
+    info = pack_info(json.loads(run(["npm", "pack", "--json", "--ignore-scripts", "--pack-destination", str(out)], cwd=root, quiet=True)))
     print(f"{info['filename']}: {len(info['files'])} files, {info['size']} bytes")
     for f in info["files"]:
         print("  " + f["path"])
