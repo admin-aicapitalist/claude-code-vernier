@@ -185,7 +185,7 @@ def prices(timeout: float | None = None) -> tuple[dict, str]:
     """Anthropic model prices (USD per million tokens) by model id, and where they came from:
     the API (kept for a day), the last copy kept (when the API cannot be reached), or nothing.
     Only the price list is fetched: nothing about this machine's usage is sent."""
-    p = v.state_dir() / "list-prices.json"
+    p = v.state_dir() / "list-prices-v2.json"  # v2: with price tiers (0.10.0)
     kept = v.read_json(p, {})
     if kept.get("prices") and time.time() - kept.get("ts", 0) < PRICES_S:
         return kept["prices"], "Vernier API"
@@ -198,7 +198,7 @@ def prices(timeout: float | None = None) -> tuple[dict, str]:
             with urllib.request.urlopen(req, timeout=timeout or v.env_float("VERNIER_API_TIMEOUT_S", 6)) as r:
                 body = json.loads(r.read())
             table = {
-                x["model"]: {k: x.get(k) for k in ("input", "output", "cache_read", "cache_write")}
+                x["model"]: {**{k: x.get(k) for k in ("input", "output", "cache_read", "cache_write")}, **tiers_of(x)}
                 for x in body.get("prices", [])
                 if x.get("input") is not None and x.get("output") is not None
             }
@@ -211,6 +211,37 @@ def prices(timeout: float | None = None) -> tuple[dict, str]:
     if kept.get("prices"):
         return kept["prices"], "kept copy, " + time.strftime("%Y-%m-%d", time.localtime(kept.get("ts", 0)))
     return {}, why
+
+
+TIER_KEYS = {"input": "input_mtok", "output": "output_mtok", "cache_read": "cache_read_mtok", "cache_write": "cache_write_mtok"}
+
+
+def tiers_of(row: dict) -> dict:
+    """A price row's prices above a request size, as [{start, input, output, cache_read,
+    cache_write}] sorted by start: from `tiers` (genai-prices' shape, per field) or from
+    `extra.tiers` (models.dev's, per tier). Claude Haiku 5.5 costs 5x above 100k tokens a request."""
+    by_start: dict = {}
+    for field, key in TIER_KEYS.items():
+        for t in (row.get("tiers") or {}).get(key) or []:
+            if isinstance(t, dict) and t.get("start") is not None and t.get("price") is not None:
+                by_start.setdefault(int(t["start"]), {})[field] = float(t["price"])
+    for t in ((row.get("extra") or {}).get("tiers") or []):
+        tier = t.get("tier") or {} if isinstance(t, dict) else {}
+        if tier.get("type") == "context" and tier.get("size"):
+            got = by_start.setdefault(int(tier["size"]), {})
+            for field in TIER_KEYS:
+                if t.get(field) is not None:
+                    got.setdefault(field, float(t[field]))
+    return {"tiers": [{"start": k, **v} for k, v in sorted(by_start.items())]} if by_start else {}
+
+
+def price_at(pr: dict, request_tokens: float) -> dict:
+    """The price for a request this large: the highest tier it passes, else the base price."""
+    out = dict(pr)
+    for t in pr.get("tiers") or []:
+        if request_tokens > t["start"]:
+            out.update({k: x for k, x in t.items() if k != "start"})
+    return out
 
 
 def price_of(model: str, table: dict) -> dict | None:
@@ -227,9 +258,12 @@ def price_of(model: str, table: dict) -> dict | None:
 
 
 def usd(r: list, table: dict) -> float | None:
+    """One model response at list price; a request past a price tier (long context) pays the
+    tier's price for the whole request, as Anthropic bills it."""
     pr = price_of(r[MODEL], table)
     if not pr:
         return None
+    pr = price_at(pr, r[IN] + r[CW5] + r[CW1] + r[CR])
     inp, out = pr["input"], pr["output"]
     cw = pr.get("cache_write") if pr.get("cache_write") is not None else inp * 1.25
     cr = pr.get("cache_read") if pr.get("cache_read") is not None else inp * 0.1

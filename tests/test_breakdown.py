@@ -51,7 +51,7 @@ class BreakdownTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def prices(self):
-        v.write_json(Path(self.tmp.name) / "list-prices.json", {"ts": time.time(), "prices": PRICES})
+        v.write_json(Path(self.tmp.name) / "list-prices-v2.json", {"ts": time.time(), "prices": PRICES})
 
     def write(self, path: Path, entry: str, msgs: list[tuple], meta: dict | None = None) -> None:
         """msgs: (ts, model, input, cache write, cache read, output[, 1h cache write]); each
@@ -175,3 +175,28 @@ class BreakdownTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TierTest(unittest.TestCase):
+    """Claude Haiku 5.5 costs 5x above 100k tokens a request: in both shapes the API may serve."""
+
+    def test_models_dev_shape(self):
+        row = {"model": "claude-haiku-5-5", "input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125, "tiers": {},
+               "extra": {"tiers": [{"input": 0.5, "output": 2.5, "cache_read": 0.05, "cache_write": 0.625, "tier": {"type": "context", "size": 100000}}]}}
+        pr = {k: row[k] for k in ("input", "output", "cache_read", "cache_write")}
+        pr.update(b.tiers_of(row))
+        table = {"claude-haiku-5-5": pr}
+        small = ["m1", 0, "claude-haiku-5-5", 90_000, 0, 0, 0, 1000]
+        large = ["m2", 0, "claude-haiku-5-5", 10_000, 0, 0, 100_000, 1000]
+        self.assertAlmostEqual(b.usd(small, table), (90_000 * 0.1 + 1000 * 0.5) / 1e6)
+        self.assertAlmostEqual(b.usd(large, table), (10_000 * 0.5 + 100_000 * 0.05 + 1000 * 2.5) / 1e6)
+
+    def test_genai_prices_shape(self):
+        row = {"input": 5, "output": 25, "tiers": {"input_mtok": [{"start": 200000, "price": 10}]}}
+        self.assertEqual(b.tiers_of(row), {"tiers": [{"start": 200000, "input": 10.0}]})
+
+    def test_sonnet_has_no_tier(self):
+        table = {"claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.1, "cache_write": 2.5}}
+        r = ["m3", 0, "claude-sonnet-5-5", 10, 1000, 2000, 300_000, 500]
+        # 1h cache write at twice the input price
+        self.assertAlmostEqual(b.usd(r, table), (10 * 2 + 1000 * 2.5 + 2000 * 4 + 300_000 * 0.1 + 500 * 10) / 1e6)
