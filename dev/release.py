@@ -1,7 +1,11 @@
 """Publish one tagged version of the plugin to npm, after checking it from a clean checkout.
 
     uv run --no-project python dev/release.py v0.11.0 --dry-run    # everything but the publish
-    NPM_TOKEN=... uv run --no-project python dev/release.py v0.11.0
+    NPM_TOKEN=... NPM=/path/to/npm uv run --no-project python dev/release.py v0.11.0
+
+The token is stage-only: this script stages the version (`npm stage publish`), and a maintainer
+makes it public by approving it with their own 2FA (`npm stage approve <id> --otp <code>`, or on
+npmjs.com). Staging needs npm 11.x or newer (NPM: its path, default `npm`; its node runs it).
 
 Steps, each one stops the release when it fails:
 
@@ -10,10 +14,10 @@ Steps, each one stops the release when it fails:
 2. The tag is checked out into a temporary folder, so nothing uncommitted can reach the package.
 3. dev/check.py runs there on the newest Python and on 3.9 (macOS's python3), through uv.
 4. `npm pack` builds the package; its file list must be exactly the plugin's files.
-5. `npm publish` of that tarball, with the token from NPM_TOKEN written to a temporary npmrc
-   (never into the repo), removed afterwards whether the publish worked or not.
-6. npm serves the version, and a copy installed from npm passes the checks of what Claude Code
-   runs (dev/check.py --installed).
+5. `npm stage publish` of that tarball, with the token from NPM_TOKEN written to a temporary
+   npmrc (never into the repo), removed afterwards whether staging worked or not.
+6. It waits (up to an hour) for a maintainer to approve the staged version; then npm serves it, and
+   a copy installed from npm passes the checks of what Claude Code runs (dev/check.py --installed).
 
 Standard library only.
 """
@@ -33,14 +37,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "@aicapitalist/claude-code-vernier"
 REGISTRY = "https://registry.npmjs.org/"
+NPM = os.environ.get("NPM", "npm")
+# the npm given in NPM runs on the node next to it, not the system's
+ENV = {**os.environ, "PATH": str(Path(NPM).parent) + os.pathsep + os.environ.get("PATH", "")} if os.sep in NPM else dict(os.environ)
+ENV.pop("NPM_TOKEN", None)  # npm and the checks never see the token in their environment
 
 
 def step(what: str) -> None:
     print(f"\n== {what}", flush=True)
 
 
-def run(cmd: list[str], cwd: Path | None = None, env: dict | None = None, quiet: bool = False) -> str:
-    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+def run(cmd: list[str], cwd: Path | None = None, quiet: bool = False) -> str:
+    if cmd[0] == "npm":
+        cmd = [NPM] + cmd[1:]
+    r = subprocess.run(cmd, cwd=cwd, env=ENV, capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit(f"FAILED: {' '.join(cmd)}\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
     if not quiet and r.stdout.strip():
@@ -71,27 +81,30 @@ def pack(root: Path, out: Path) -> Path:
     return out / info["filename"]
 
 
-def publish(tarball: Path, token: str) -> None:
-    step("npm publish")
+def stage(tarball: Path, token: str) -> None:
+    step("npm stage publish")
     with tempfile.TemporaryDirectory() as tmp:
         npmrc = Path(tmp) / "npmrc"
         npmrc.write_text(f"//registry.npmjs.org/:_authToken={token}\n")
         npmrc.chmod(0o600)
         try:
-            run(["npm", "publish", str(tarball), "--access", "public", "--ignore-scripts", "--userconfig", str(npmrc), "--registry", REGISTRY])
+            out = run(["npm", "stage", "publish", str(tarball), "--access", "public", "--ignore-scripts", "--userconfig", str(npmrc), "--registry", REGISTRY])
         finally:
             npmrc.unlink(missing_ok=True)
+    ids = re.findall(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", out)
+    sid = ids[0] if ids else "<stage id above>"
+    print(f"\nStaged. To make it public, a maintainer approves it with 2FA:\n  npm stage approve {sid} --otp <code>\n(or on npmjs.com, the package's staged versions). Waiting for that...")
 
 
 def served(version: str) -> None:
     step(f"npm serves {PACKAGE}@{version}")
-    for _ in range(20):  # the registry can take a little while to show a new version
-        r = subprocess.run(["npm", "view", f"{PACKAGE}@{version}", "version", "--registry", REGISTRY], capture_output=True, text=True)
+    for _ in range(360):  # the approval is a person: up to an hour
+        r = subprocess.run([NPM, "view", f"{PACKAGE}@{version}", "version", "--registry", REGISTRY], env=ENV, capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip() == version:
             print(version)
             return
-        time.sleep(6)
-    sys.exit(f"FAILED: npm does not serve {PACKAGE}@{version} after two minutes")
+        time.sleep(10)
+    sys.exit(f"FAILED: npm does not serve {PACKAGE}@{version} after an hour (not approved yet?)")
 
 
 def installed_copy(spec: str, root: Path) -> None:
@@ -112,8 +125,10 @@ def main(argv: list[str]) -> int:
     token = os.environ.get("NPM_TOKEN", "")
     if not dry and not token:
         sys.exit("NPM_TOKEN is not set (or use --dry-run)")
-    if not shutil.which("npm") or not shutil.which("uv"):
+    if not shutil.which(NPM, path=ENV["PATH"]) or not shutil.which("uv"):
         sys.exit("npm and uv are needed")
+    if not dry and subprocess.run([NPM, "stage", "--help"], env=ENV, capture_output=True).returncode != 0:
+        sys.exit(f"{NPM} cannot stage (npm 11.x or newer needed): set NPM to a newer npm")
 
     step(f"tag {tag} on origin/master")
     run(["git", "fetch", "-q", "origin", "master", "--tags"], cwd=ROOT)
@@ -138,7 +153,7 @@ def main(argv: list[str]) -> int:
             if dry:
                 step("dry run: not published")
                 return 0
-            publish(tarball, token)
+            stage(tarball, token)
             served(version)
             installed_copy(f"{PACKAGE}@{version}", ROOT)
         finally:
