@@ -1,6 +1,12 @@
 # Vernier for Claude Code
 
-The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API.
+The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API. Before a
+subagent starts, it says what the run will cost (a share of your plan's five-hour window, or USD on
+an API key), and asks first when the run would take you past 80%.
+
+![The spend check asking before a subagent that would take the five-hour window from 77% to about 82%](docs/img/spend-check-ask.png)
+
+The plugin's own output, with the window set to 77% for the picture.
 
 ## What agent runs cost
 
