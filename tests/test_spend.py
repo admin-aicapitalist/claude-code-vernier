@@ -204,6 +204,13 @@ class SpendTest(unittest.TestCase):
         t.write_text("\n".join(json.dumps(x) for x in lines))
         os.utime(t, (time.time() - 3600, time.time() - 3600))
 
+    def test_no_task_text_reaches_the_api(self):
+        secret = "MARKER-acme-merger-plan"
+        for ti in ({"description": secret, "prompt": secret}, {"subagent_type": "Explore", "description": secret, "prompt": secret}):
+            part = v.subagent_part(ti, "claude-opus-5-5")
+            self.assertNotIn(secret, json.dumps(part))
+            self.assertEqual(part["name"], ti.get("subagent_type", "general-purpose"))
+
     def test_the_api_gets_what_is_known_not_a_forecast(self):
         part = v.subagent_part({"subagent_type": "Explore", "prompt": "Thoroughness: medium. " + "x" * 978}, "claude-opus-5-5")
         self.assertEqual(part["agent"], {"type": "Explore", "prompt_chars": 1000, "thoroughness": "medium", "history": {"runs": 0}})
