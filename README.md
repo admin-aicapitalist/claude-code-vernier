@@ -98,53 +98,26 @@ For each run, the report matched Claude Code's own cost for it to four decimal p
 
 ## Spend check
 
-Before a subagent starts, what it will use:
-- **on a fixed plan** (Pro, Max, Team, ...): the share of your five-hour window, with the window
-  where it stands and the cheaper model's share; it asks before the window would pass
-  `VERNIER_LIMIT_ASK_AT` (default 80%), counting subagents started just before it (a fan-out);
-- **on pay per token**: USD against `VERNIER_SPEND_CAP_USD`.
+Before a subagent starts, Vernier estimates what it will cost and asks you first when it would run
+you out:
 
-It also asks before every subagent while the weekly window is past the mark, and when one prompt
-has started more than `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` subagents (default 5; again after each
-further 5). Inside a subagent it counts tool calls: past `VERNIER_LIMIT_SUBAGENT_CALLS` (default
-100) the subagent stays stopped until you let it go on. In default mode each call past the limit
-asks: a yes lets the next 100 through, a no keeps it stopped (asked again at its next call). Where no
-question can be shown (auto, bypass) every call past the limit is refused, with word to stop and
-return what it has. Background subagents included. On the maintainers' 101 recorded subagent runs,
-none went past 100 steps.
+- **On a plan** (Pro, Max, Team): when it would push your five-hour window past 80%, and before
+  every subagent while your week is past 80%.
+- **Pay per token:** when the session would pass your USD cap.
+- **Many subagents:** when one prompt starts more than 5.
+- **A long subagent:** it stops at 100 tool calls until you let it go on.
+- **Extra usage:** past 100% of a window it says so, and asks about each subagent in USD.
 
-Past 100% of a window, a plan with extra usage bills every request to it (Claude Code does not
-say whether yours has it): it says so once, and asks about every subagent in USD at list price.
+During a session it tells you when a window passes 80%, 95% and 100%, and whether what is running
+will finish before the reset.
 
-During a session it asks once when a window passes the mark, and again at 95% and 100%, and says whether
-what is running will finish: the running subagents' estimate, what was spent since they started,
-the share of the window still to go against what is left, the reset time and the current pace
-(a stopped subagent is seen by the SubagentStop hook).
+The estimate comes from the Vernier API. The plugin sends the subagent's type and model, the length
+of its prompt (never the text) and a summary of your earlier runs on this machine (numbers only).
 
-How it knows: the status line script saves the plan's window percentages and the session's
-list-price USD (Claude Code gives them to the status line, not to hooks). A session with no status
-line reading yet (a new one, or the Desktop app, which has no status line) uses the last reading
-saved by a session on the same account, never another's. Without one it asks in USD. The subagent's USD comes
-from `POST /v1/spend/estimate`, and so does what 1% of your window costs: with each estimate the
-plugin sends, per session on this machine, how many points the window moved and what the session
-spent over the same readings (two numbers each; or the rate you set with `VERNIER_USD_PER_PCT`).
-Until the API has learned the rate, it shows USD only.
-
-How many steps a subagent will take, and so what it costs, is forecast by the Vernier API. The
-plugin sends what is known before the subagent starts: its type and model, the length of its task
-prompt in characters (never the text), the thoroughness the prompt states ("quick", "medium",
-"very thorough"), and a summary of this machine's earlier runs of the same kind (how many, their
-median steps, first request size and output per step, read once from Claude Code's transcripts
-and kept in `history.json`, numbers only). How well the forecast does is measured and published
-with the API, not here.
-Enforce is the default. In default mode Claude Code shows the question. In auto
-mode it may settle a hook's question without showing it (seen on a Mac, Dec 4), and
-bypassPermissions and dontAsk show no prompts, so in those the call is held instead: Claude gets the
-question, asks you in the chat, and the same call made again within 10 minutes, after your answer,
-goes through. Made again before anyone answered (an unattended run), it stays held, and so does
-a turn nobody typed: a `/loop` or scheduled firing, or a background task ending.
-`mode: shadow` shows what it would ask as a note and never stops a tool. A broken check never stops
-a tool.
+**Modes.** `enforce` (default) asks; `shadow` only notes what it would ask. Where Claude Code shows
+no question (auto, bypassPermissions, dontAsk), the call is held and Claude asks you in the chat;
+after your answer the same call goes through. An unattended run stays held. A broken check never
+stops a tool.
 
 | Setting | Default | |
 |---|---|---|
@@ -165,30 +138,17 @@ a tool.
 | `VERNIER_LOOP_MODEL` | the session's | the model a review loop's forecast prices, when the session has not said yet (a new `claude -p` run) |
 | `VERNIER_STATE_DIR` | `~/.vernier/claude-code` | the gauge, samples, `history.json` and `log.jsonl` of every decision |
 
-Settings chosen at install (`api_key`, `api_url`, `mode`, `ask_at`, `subagents_per_prompt`,
-`subagent_calls`) reach the hooks as
-`CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` env var of the same meaning wins (for local tries).
+Settings chosen at install reach the plugin as `CLAUDE_PLUGIN_OPTION_*`; a `VERNIER_*` variable of
+the same meaning wins.
 
-The status line: a plugin cannot set it, so the start hook keeps a copy of the script at
-`~/.vernier/claude-code/bin/` and points `statusLine` at it when none is set (at session start, or
-on the first tool call after a mid-session install); `/vernier:setup` replaces someone else's
-status line, after asking.
+### Status line
 
-It reads, for example, `Opus | 5h 1% (resets 16:30) | 7d 3% | session cost USD 37.81 | 1% ~ USD
-1.85`. The session cost is what Claude Code reports for the whole session so far (it carries on
-across a resumed or compacted session), at API list prices: on a plan it is a measure of use, not a
-bill, except on extra usage, which is billed at those prices.
+`Opus | 5h 1% (resets 16:30) | 7d 3% | session cost USD 37.81 | 1% ~ USD 1.85`
 
-Once any limit is used up (the five-hour window, the week, or a per-model week such as Fable's),
-Claude Code goes on with extra usage (when it is turned on), billed at API prices, while the line
-can read 0% for the five-hour window. The line then says so: `extra usage (in use; this session
-~USD 2.40)`, with what this session has added since (its list-price USD, which is what extra usage
-bills). Claude Code does not give extra usage to the status line; the script reads its `/usage` page
-in the background (`claude -p /usage`: no model call, no plugin loaded) for the per-model weeks
-(Fable's), and would add the month's total (`USD 389.11 of 900`) if that page printed it. As of
-Dec 2026 only the interactive `/usage` screen shows the total, so the line does not. Behind a gateway with a spend
-limit, Claude Code passes that limit (`rate_limits.spend_limit`) and the line shows it instead:
-`spend USD 40.00 of 100`.
+Your plan's five-hour and weekly use, and the session's cost at list price (on a plan, a measure of
+use, not a bill). When extra usage kicks in, it says so and what this session has added. A plugin
+cannot set the status line: Vernier sets it when you have none, and `/vernier:setup` replaces yours
+after asking.
 
 ## Review loops (Ponytail task-to-pr)
 
