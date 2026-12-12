@@ -174,7 +174,11 @@ def findings(text: str | None) -> int | None:
     groups = {}
     for name in ("must", "should", "nice"):
         word = {"must": r"must[ -]fix", "should": r"should[ -]fix", "nice": r"nice[ -]to[ -]have"}[name]
-        m = re.search(r"(\d+)[ \t]+" + word, t, re.I) or re.search(word + r"[ \t]*(?:\([^)]*\))?[ \t]*[:=][ \t]*(\d+)", t, re.I)
+        m = (
+            re.search(r"(\d+)[ \t]+" + word, t, re.I)  # "2 must fix"
+            or re.search(word + r"[ \t]*(?:\([^)]*\))?[ \t]*[:=][ \t]*(\d+)", t, re.I)  # "Must fix: 2"
+            or re.search(word + r"[ \t]*[,(]?[ \t]*(\d+)\b", t, re.I)  # "Must fix 0, Should fix 1", "Must fix (1)"
+        )
         if m:
             groups[name] = int(m.group(1))
     if groups:
@@ -289,8 +293,13 @@ def forecast(task_chars: int, model: str, transcript: str | None, repo: str | No
 
 
 # ---------- messages ----------
+def usd(x: float) -> str:
+    """Three decimals under USD 0.10 (a Haiku loop costs cents), else two."""
+    return f"{x:.3f}" if abs(x) < 0.1 else f"{x:.2f}"
+
+
 def money(u: dict) -> str:
-    return f"USD {u['expected']:.2f} list price ({u['low']:.2f} to {u['high']:.2f})"
+    return f"USD {usd(u['expected'])} list price ({usd(u['low'])} to {usd(u['high'])})"
 
 
 def pct(x: float) -> str:
@@ -355,12 +364,12 @@ def start(key: str, sid: str, inp: dict, task: str, model: str, g: dict | None, 
     msg = (
         f"review loop ({how}) on {model}: whole loop {share(f['usd'], rate) or 'about '}{money(f['usd'])}: "
         f"write, then {r['expected']:g} rounds expected ({r['low']:g} to {r['high']:g}; {r['source']}) "
-        f"of a review agent (about USD {f['per']['review']['expected']:.2f}) and a fix turn "
-        f"(about USD {f['per']['fix']['expected']:.2f})."
+        f"of a review agent (about USD {usd(f['per']['review']['expected'])}) and a fix turn "
+        f"(about USD {usd(f['per']['fix']['expected'])})."
     )
     other = others_left(key, rate)
     if other:
-        msg += f" Other review loops still open: about USD {other:.2f} more."
+        msg += f" Other review loops still open: about USD {usd(other)} more."
     fh = ((g or {}).get("windows") or {}).get("five_hour")
     ask = False
     if fh and rate:
@@ -451,9 +460,8 @@ def round_check(key: str, loop: dict, n: int, g: dict | None) -> dict:
     over = loop["spent"] > f["expected"]
     used = f" ({pct(loop['spent'] / rate)} of the window)" if rate else ""
     msg = (
-        f"review loop round {n}: spent USD {loop['spent']:.2f} so far{used} of a forecast USD {f['expected']:.2f} "
-        f"({f['low']:.2f} to {f['high']:.2f}); about USD {left:.2f} more expected "
-        f"({exp_left_rounds:g} round(s) at about USD {per_round:.2f})." + trend
+        f"review loop round {n}: spent USD {usd(loop['spent'])} so far{used} of a forecast {money(f)}; "
+        f"about USD {usd(left)} more expected ({exp_left_rounds:g} round(s) at about USD {usd(per_round)})." + trend
     )
     if over:
         msg += " Over the expected forecast."

@@ -89,6 +89,9 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(loops.findings("**Must fix**: 1\n**Should fix**: 2"), 3)
         self.assertEqual(loops.findings("Posted 4 findings: 1 must fix, 3 should fix"), 4)
         self.assertEqual(loops.findings("2 must fix and 1 nice to have"), 3)
+        self.assertEqual(loops.findings("**Findings by group:** Must fix 0, Should fix 1, Nice to have 0."), 1)
+        self.assertEqual(loops.findings("- **Must fix (1):** drifts. - **Should fix (2):** x"), 3)
+        self.assertIsNone(loops.findings("Should fix (inline on `a.py` line 24): a rule"))
         self.assertIsNone(loops.findings("Posted the review."))
         self.assertIsNone(loops.findings(None))
 
