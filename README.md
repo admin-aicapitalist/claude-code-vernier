@@ -32,6 +32,18 @@ line (your plan's five-hour and weekly usage) if you have none; if you already h
 leaves it alone and `/vernier:setup` switches it. Change the key or settings later with
 `/plugin configure vernier@vernier`.
 
+**From npm instead.** The same plugin is on npm as
+[`@aicapitalist/claude-code-vernier`](https://www.npmjs.com/package/@aicapitalist/claude-code-vernier).
+If you have npm, install `vernier-npm@vernier` in place of `vernier@vernier`: install one of the
+two, not both, or every check runs twice. On npm 12, Claude Code's npm install fails with
+`EALLOWREMOTE` ([anthropics/claude-code#98362](https://github.com/anthropics/claude-code/issues/98362));
+until that is fixed, install and update from a terminal with the setting for that one command:
+
+```
+npm_config_allow_remote=all claude plugin install vernier-npm@vernier
+npm_config_allow_remote=all claude plugin update vernier-npm@vernier
+```
+
 ## Spend per agent and per run
 
 `/vernier:spend` (or `/vernier:spend 5h`, `/vernier:spend 7d`) shows what Claude Code spent on this

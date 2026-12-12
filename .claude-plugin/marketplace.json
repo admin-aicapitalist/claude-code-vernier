@@ -10,6 +10,14 @@
       "source": "./",
       "description": "Vernier checks for Claude Code. Spend check: before a subagent starts, what it will use of your plan's five-hour window (or of your spend cap), asked before it runs you out.",
       "version": "0.11.0"
+    },
+    {
+      "name": "vernier-npm",
+      "source": {
+        "source": "npm",
+        "package": "@aicapitalist/claude-code-vernier"
+      },
+      "description": "The same Vernier plugin, installed from npm (needs npm on this machine). Install this or vernier, not both."
     }
   ],
   "description": "Vernier checks for Claude Code: the spend check asks before a subagent would run you out of your plan's window."
