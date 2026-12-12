@@ -1,4 +1,4 @@
-"""Spend per agent, per run and per model, from fake transcripts. Run: python3 -m unittest discover tests"""
+"""Spend per agent, per run and per model, from fake transcripts. Run: uv run --no-project python -m unittest discover tests"""
 
 from __future__ import annotations
 

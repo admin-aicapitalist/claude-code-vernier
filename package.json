@@ -1,0 +1,45 @@
+{
+  "name": "@aicapitalist/claude-code-vernier",
+  "version": "0.11.0",
+  "description": "Vernier checks for Claude Code. Spend check: before a subagent starts, what it will use of your plan's five-hour window (or of your spend cap), asked before it runs you out. Ask Claude for your Vernier numbers: plan use, verdicts, spend check history.",
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "cost",
+    "token-usage",
+    "usage-limits",
+    "subagents",
+    "spend",
+    "finops",
+    "guardrails",
+    "ponytail"
+  ],
+  "homepage": "https://github.com/admin-aicapitalist/claude-code-vernier#readme",
+  "bugs": {
+    "url": "https://github.com/admin-aicapitalist/claude-code-vernier/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/admin-aicapitalist/claude-code-vernier.git"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Vernier",
+    "email": "vernier@aicapitalist.net",
+    "url": "https://github.com/admin-aicapitalist"
+  },
+  "files": [
+    ".claude-plugin/",
+    "hooks/*.py",
+    "hooks/hooks.json",
+    "statusline/*.py",
+    "mcp/*.py",
+    "commands/",
+    ".mcp.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

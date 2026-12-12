@@ -1,4 +1,4 @@
 #!/bin/sh
 # Runs the plugin's checks before anything is pushed (a push is what a pull request shows).
 # Turn on once per clone: git config core.hooksPath .githooks
-exec python3 "$(git rev-parse --show-toplevel)/dev/check.py"
+exec uv run --no-project python "$(git rev-parse --show-toplevel)/dev/check.py"

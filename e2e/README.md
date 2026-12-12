@@ -16,7 +16,7 @@ How a case runs (`run.py`):
 - the report gives the date, plugin version and commit, Claude Code version, model, every call with
   the question and answer, and what was not tested.
 
-Run one: `python3 e2e/run.py issue_94013` (this checkout), or `--plugin-dir <folder>` for another
+Run one: `uv run --no-project python e2e/run.py issue_94013` (this checkout), or `--plugin-dir <folder>` for another
 version. Needs `claude` logged in; a run costs a few cents of Haiku.
 
 | Case | Issue | Claim | Reports |

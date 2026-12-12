@@ -1,4 +1,4 @@
-"""Everything that must hold before a push: run `python3 dev/check.py` (the pre-push hook does).
+"""Everything that must hold before a push: run `uv run --no-project python dev/check.py` (the pre-push hook does).
 
 1. The unit tests.
 2. Every script Claude Code runs starts and answers, as Claude Code calls it: the hook on each event
@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+PACKAGE = "@aicapitalist/claude-code-vernier"
 SCRIPTS = [ROOT / "hooks" / "vernier_hook.py", ROOT / "statusline" / "vernier_statusline.py", ROOT / "mcp" / "vernier_mcp.py"]
 FAILED: list[str] = []
 
@@ -188,12 +189,56 @@ def repo_rules() -> None:
     check(not old, "loads on Python 3.9 (macOS python3)" + (f": add `from __future__ import annotations` to {old}" if old else ""))
 
 
+def package_rules() -> None:
+    """The npm package: same version as the plugin, no install scripts, and every file Claude Code
+    loads is in it (and nothing else: no tests, e2e, dev)."""
+    pkg = json.loads((ROOT / "package.json").read_text())
+    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    check(pkg.get("name") == PACKAGE and pkg.get("version") == version, f"package.json is {PACKAGE} {version}")
+    check("scripts" not in pkg, "package.json has no scripts (nothing runs on npm install)")
+    needed = {".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".mcp.json", "hooks/hooks.json", "LICENSE", "README.md"}
+    for f in (ROOT / "hooks" / "hooks.json", ROOT / ".mcp.json"):
+        needed |= set(re.findall(r"CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", f.read_text()))
+    needed |= {str(p.relative_to(ROOT)) for d in ("hooks", "statusline", "mcp") for p in (ROOT / d).glob("*.py")}
+    needed |= {str(p.relative_to(ROOT)) for p in (ROOT / "commands").glob("*.md")}
+    packed = pack_list(ROOT)
+    if packed is None:
+        print("skip  npm pack (no npm here)")
+        return
+    missing, extra = sorted(needed - packed), sorted(packed - needed - {"package.json"})
+    check(not missing and not extra, "npm package holds exactly the plugin's files" + (f": missing {missing}" if missing else "") + (f": extra {extra}" if extra else ""))
+
+
+def pack_list(root: Path) -> set | None:
+    """The files `npm pack` would put in the package, or None without npm."""
+    try:
+        r = subprocess.run(["npm", "pack", "--dry-run", "--json", "--ignore-scripts"], cwd=root, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return set()
+    data = json.loads(r.stdout)  # a list of one up to npm 11, a dict by package name from npm 12
+    info = data[0] if isinstance(data, list) else next(iter(data.values()))
+    return {f["path"] for f in info["files"]}
+
+
 def main() -> int:
+    global ROOT, SCRIPTS
+    args = sys.argv[1:]
+    if args[:1] == ["--installed"]:
+        # an installed copy of the package (dev/release.py): it has no tests, so only what Claude
+        # Code runs is checked, as Claude Code calls it
+        ROOT = Path(args[1]).resolve()
+        SCRIPTS = [ROOT / "hooks" / "vernier_hook.py", ROOT / "statusline" / "vernier_statusline.py", ROOT / "mcp" / "vernier_mcp.py"]
+        entry_points()
+        print(f"\n{'all checks passed' if not FAILED else f'{len(FAILED)} check(s) failed'} ({ROOT})")
+        return 0 if not FAILED else 1
     unit_tests()
     entry_points()
     accounts_matrix()
     names_exist()
     repo_rules()
+    package_rules()
     print(f"\n{'all checks passed' if not FAILED else f'{len(FAILED)} check(s) failed'}")
     return 0 if not FAILED else 1
 
