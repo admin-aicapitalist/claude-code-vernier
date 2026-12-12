@@ -174,8 +174,12 @@ def names_exist() -> None:
 
 def repo_rules() -> None:
     a = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-    b = [p.get("version") for p in json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["plugins"]]
+    entries = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["plugins"]
+    b = [p.get("version") for p in entries if p.get("source") == "./"]
     check(b == [a], f"plugin.json version {a} matches marketplace.json {b}")
+    npm = [p for p in entries if isinstance(p.get("source"), dict) and p["source"].get("source") == "npm"]
+    check(all(p["source"].get("package") == PACKAGE and "version" not in p["source"] for p in npm),
+          f"the npm entries install {PACKAGE}, at its latest version")
     code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py", ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py"])
     readme = (ROOT / "README.md").read_text()
     read = sorted(set(re.findall(r'"(VERNIER_[A-Z_]+)"', code)) - {"VERNIER_"})
