@@ -201,51 +201,85 @@ def rounds_prior(repo: str | None) -> dict:
     return {"low": max(1, q[0]), "expected": statistics.median(n), "high": min(MAX_ROUNDS, max(q[-1], statistics.median(n))), "source": f"{len(n)} finished loops on this machine"}
 
 
-def learned_part(kind: str) -> dict | None:
-    """The median cost per run of a part (write, review, fix) on this machine's finished loops."""
-    xs = [r["usd"][kind] for r in finished() if (r.get("usd") or {}).get(kind) is not None]
-    return {"expected": statistics.median(xs)} if len(xs) >= LOOP_HISTORY_MIN else None
+LOOP_PART_MIN = 1  # finished loops before a part's steps and sizes are this machine's own
+PARTS = ("write", "review", "fix")
 
 
-def parts(task_chars: int, review_chars: int, model: str, context: int | None) -> list[dict]:
-    """The three parts sent to the estimate, one run each: the write turn and one fix turn on the
-    main thread (forecast as a general-purpose agent, starting from the session's context), and one
-    review agent (a fresh general-purpose agent)."""
-    def agent(chars: int, name: str) -> dict:
-        return {"name": name, "model": f"anthropic/{model}", "agent": {"type": "general-purpose", "prompt_chars": max(chars, 1), "thoroughness": None, "history": {"runs": 0}}}
+def learned_part(kind: str, model: str) -> dict | None:
+    """A part's steps and sizes per run (median) on this machine's finished loops: the same model
+    first, else any (steps travel across models better than dollars)."""
+    rows = [r for r in finished() if ((r.get("parts") or {}).get(kind) or {}).get("steps")]
+    same = [r for r in rows if r.get("model") == model]
+    use = same if len(same) >= LOOP_PART_MIN else rows
+    if len(use) < LOOP_PART_MIN:
+        return None
+    ps = [r["parts"][kind] for r in use]
+    return {
+        "steps": max(1, round(statistics.median(p["steps"] for p in ps))),
+        "prompt_tokens": round(statistics.median(p["first"] for p in ps)),
+        "output_tokens_per_step": round(statistics.median(p["out_per_step"] for p in ps)),
+        "source": f"{len(use)} finished loop(s) on this machine",
+    }
 
-    write, fix = agent(task_chars, "write"), agent(review_chars, "fix")
-    if context:  # the main thread sends its whole conversation with every request
-        for p in (write, fix):
-            p["prompt_tokens"] = context
-    return [write, agent(review_chars, "review"), fix]
+
+def machine_agents(model: str) -> dict | None:
+    """This machine's general-purpose subagent runs on the model (median steps and sizes), the
+    cold start before any loop has finished. The API's own step forecast leaves the machine's
+    median steps out (by design of its frozen model), so they are sent as the steps."""
+    h = v.history_summary("general-purpose", model, None)
+    if h.get("runs", 0) < v.HISTORY_MIN or not h.get("median_steps"):
+        return None
+    return {
+        "steps": max(1, round(h["median_steps"])),
+        "prompt_tokens": h.get("first_request_tokens"),
+        "output_tokens_per_step": h.get("output_tokens_per_step"),
+        "source": f"this machine's last {h['runs']} general-purpose runs on {model}",
+    }
+
+
+def parts(task_chars: int, review_chars: int, model: str, context: int | None) -> tuple[list[dict], dict]:
+    """The three parts sent to the estimate, one run each: the write turn, one review agent and
+    one fix turn. Steps and sizes come from this machine's finished loops, else from its
+    general-purpose runs, else the API forecasts them from the prompt (the task as the person wrote
+    it, not the loop command's instructions). The main thread's parts start from the session's
+    context at least. Returns the parts and where each came from."""
+    out, sources = [], {}
+    cold = machine_agents(model)
+    for kind in PARTS:
+        part = {"name": kind, "model": f"anthropic/{model}"}
+        known = learned_part(kind, model) or cold
+        if known and known.get("prompt_tokens") and known.get("output_tokens_per_step"):
+            part.update({k: known[k] for k in ("steps", "prompt_tokens", "output_tokens_per_step")})
+            sources[kind] = known["source"]
+        else:
+            chars = task_chars if kind == "write" else review_chars
+            part["agent"] = {"type": "general-purpose", "prompt_chars": max(chars, 1), "thoroughness": None, "history": {"runs": 0}}
+            sources[kind] = "the API's forecast for a general-purpose agent"
+        if context and kind != "review" and part.get("prompt_tokens", 0) < context:
+            part["prompt_tokens"] = context  # the main thread sends its whole conversation
+        out.append(part)
+    return out, sources
 
 
 def combine(per: dict, rounds: dict) -> dict:
-    """The loop's low, expected and high USD from the parts' (one run each) and the rounds."""
+    """The loop's low, expected and high USD: the write turn, then each round a review agent and
+    the fix turn after it (the last one: the report)."""
     out = {}
     for k in ("low", "expected", "high"):
-        r = rounds[k]
-        out[k] = per["write"][k] + r * per["review"][k] + max(r - 1, 0) * per["fix"][k]
+        out[k] = per["write"][k] + rounds[k] * (per["review"][k] + per["fix"][k])
     return out
 
 
-def forecast(task_chars: int, model: str, transcript: str | None, repo: str | None, review_chars: int = 2000) -> dict:
+def forecast(task_chars: int, model: str, transcript: str | None, repo: str | None, review_chars: int = 1500) -> dict:
     """The whole loop before it starts: USD low, expected and high, the rounds, and the per-part
-    numbers (one run each) as the API priced them, or as this machine's finished loops cost."""
-    est = v.api_estimate(parts(task_chars, review_chars, model, last_context_tokens(transcript)))
+    numbers (one run each) as the API priced them."""
+    ps, sources = parts(task_chars, review_chars, model, last_context_tokens(transcript))
+    est = v.api_estimate(ps)
     per = {}
     for p in est["parts"]:
         if not p.get("priced"):
             raise LookupError(f"no price for {model}")
         per[p["name"]] = dict(p["usd"])
-    sources = {}
-    for kind in ("write", "review", "fix"):  # this machine's own loops win over the API's prior
-        own = learned_part(kind)
-        if own:
-            k = own["expected"] / max(per[kind]["expected"], 1e-9)
-            per[kind] = {x: per[kind][x] * k for x in ("low", "expected", "high")}
-            sources[kind] = "this machine's loops"
     rounds = rounds_prior(repo)
     return {"usd": combine(per, rounds), "rounds": rounds, "per": per, "sources": sources, "window": est.get("window")}
 
@@ -294,7 +328,7 @@ def start(key: str, sid: str, inp: dict, task: str, model: str, g: dict | None, 
     if not v.env("VERNIER_API_KEY"):
         return None
     repo = repo_of(inp.get("cwd"))
-    f = forecast(len(task) + skill_chars(how), model, inp.get("transcript_path"), repo)
+    f = forecast(len(task), model, inp.get("transcript_path"), repo)
     rate = v.keep_rate(f.get("window")) or v.known_rate()[0]
     now = time.time()
     loop = {
@@ -325,17 +359,6 @@ def start(key: str, sid: str, inp: dict, task: str, model: str, g: dict | None, 
         msg += f" The window is at {fh['pct']:.0f}%; after the loop about {after:.0f}%."
         ask = after > v.env_float("VERNIER_LIMIT_ASK_AT", 80)
     return {"message": msg, "ask": ask}
-
-
-def skill_chars(how: str) -> int:
-    """A loop command's instructions are part of the task the main thread works from."""
-    for root in (Path.home() / ".claude" / "plugins",):
-        try:
-            for p in root.glob(f"**/skills/{how}/SKILL.md"):
-                return len(p.read_text(errors="replace"))
-        except OSError:
-            pass
-    return 6000
 
 
 def is_review(ti: dict) -> bool:
@@ -461,52 +484,75 @@ def on_stop(inp: dict) -> None:
 
 
 def finish(key: str, loop: dict) -> None:
-    """Keep a finished loop: rounds, and its cost split into write, review and fix per run."""
+    """Keep a finished loop: its rounds, findings, cost, and per part (write, review, fix) the
+    steps and sizes of one run, for the next forecast."""
     split = split_cost(loop)
-    row = {"ts": time.time(), "repo": loop["repo"], "model": loop["model"], "how": loop["how"], "rounds": len(loop["rounds"]) + loop.get("start_round", 0), "spent": loop["spent"], "forecast": loop["forecast"], "usd": split, "findings": [r.get("findings") for r in loop["rounds"]]}
+    row = {"ts": time.time(), "repo": loop["repo"], "model": loop["model"], "how": loop["how"], "rounds": len(loop["rounds"]) + loop.get("start_round", 0), "spent": loop["spent"], "forecast": loop["forecast"], "usd": split.get("usd", {}), "parts": split.get("parts", {}), "findings": [r.get("findings") for r in loop["rounds"]]}
     hist = finished()[-199:] + [row]
     v.write_json(v.state_dir() / "loops-history.json", hist)
-    v.log({"event": "loop_end", "session_id": loop["session_id"], "loop": key, **{k: row[k] for k in ("rounds", "spent", "forecast", "usd", "findings")}})
+    v.log({"event": "loop_end", "session_id": loop["session_id"], "loop": key, **{k: row[k] for k in ("rounds", "spent", "forecast", "usd", "parts", "findings")}})
+
+
+def _turns(rows: list, cuts: list[float]) -> list[list]:
+    """Main-thread responses split at each review agent's start: the write turn, then a fix turn
+    per round."""
+    out = [[] for _ in range(len(cuts) + 1)]
+    for r in rows:
+        out[sum(1 for c in cuts if r[1] >= c)].append(r)
+    return out
+
+
+def _shape(runs: list[list]) -> dict | None:
+    """Median steps, first request size and output per step over runs (lists of responses)."""
+    import vernier_breakdown as b
+
+    runs = [r for r in runs if r]
+    if not runs:
+        return None
+    return {
+        "steps": statistics.median(len(r) for r in runs),
+        "first": statistics.median(r[0][b.IN] + r[0][b.CW5] + r[0][b.CW1] + r[0][b.CR] for r in runs),
+        "out_per_step": statistics.median(sum(x[b.OUT] for x in r) / len(r) for r in runs),
+        "runs": len(runs),
+    }
 
 
 def split_cost(loop: dict) -> dict:
-    """The loop's cost per part, one run each: the write turn (before the first review), the
-    review agents (their own logs) and the fix turns (main thread after the first review)."""
+    """What the loop cost per part, and the shape of one run of each part: the write turn (main
+    thread before the first review), the review agents (their own logs), the fix turns (main
+    thread after each review starts; helper agents counted in their turn's cost)."""
     import vernier_breakdown as b
 
     table, _ = b.prices()
     t = loop.get("transcript")
-    if not table or not t or not loop["rounds"]:
+    if not t or not loop["rounds"]:
         return {}
     main = Path(t)
-    first_review = loop["rounds"][0]["ts"]
-    write = fix = review = 0.0
+    cuts = [r["ts"] for r in loop["rounds"]]
     try:
-        for r in b.read_file(main)["rows"]:
-            if r[b.TS] + 1 < loop["ts"]:
-                continue
-            c = b.usd(r, table) or 0.0
-            if r[b.TS] < first_review:
-                write += c
-            else:
-                fix += c
+        rows = [r for r in b.read_file(main)["rows"] if r[b.TS] + 1 >= loop["ts"]]
     except OSError:
         return {}
+    turns = _turns(rows, cuts)
     reviewers = {r.get("tool_use_id") for r in loop["rounds"]}
+    reviews, helpers = [], []
     for f in sorted((main.parent / main.stem / "subagents").glob("agent-*.jsonl")):
         meta = v.read_json(f.with_name(f.stem + ".meta.json"), {})
         try:
-            rows = b.read_file(f)["rows"]
+            sub = b.read_file(f)["rows"]
         except OSError:
             continue
-        if not rows or rows[0][b.TS] + 1 < loop["ts"]:
+        if not sub or sub[0][b.TS] + 1 < loop["ts"]:
             continue
-        c = sum(b.usd(r, table) or 0.0 for r in rows)
-        if meta.get("toolUseId") in reviewers:
-            review += c
-        elif rows[0][b.TS] < first_review:
-            write += c  # a helper agent the writer started
-        else:
-            fix += c  # a helper agent the fixer started
+        (reviews if meta.get("toolUseId") in reviewers else helpers).append(sub)
+
+    def cost(rs: list) -> float:
+        return sum(b.usd(r, table) or 0.0 for r in rs) if table else 0.0
+
     n = len(loop["rounds"])
-    return {"write": write, "review": review / n, "fix": fix / max(n - 1, 1) if n > 1 else fix}
+    usd = {
+        "write": cost(turns[0]),
+        "review": sum(cost(r) for r in reviews) / max(len(reviews), 1),
+        "fix": (sum(cost(t) for t in turns[1:]) + sum(cost(h) for h in helpers)) / n,
+    }
+    return {"usd": usd, "parts": {"write": _shape(turns[:1]), "review": _shape(reviews), "fix": _shape(turns[1:])}}

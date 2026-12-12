@@ -52,7 +52,6 @@ class LoopTest(unittest.TestCase):
         self.patches = [
             mock.patch.object(v, "api_estimate", side_effect=fake_estimate),
             mock.patch.object(b, "prices", return_value=(PRICE, "test")),
-            mock.patch.object(loops, "skill_chars", return_value=6000),
         ]
         for p in self.patches:
             p.start()
@@ -73,11 +72,11 @@ class LoopTest(unittest.TestCase):
             for r in rows:
                 f.write(json.dumps(r) + "\n")
 
-    def spend(self, k: int = 1):
-        """k main-thread responses of 1000 in, 100 out (USD 0.0045 each)."""
+    def spend(self, k: int = 1, offset: float = 0.0):
+        """k main-thread responses of 1000 in, 100 out (USD 0.0045 each), `offset` s from now."""
         for _ in range(k):
             self.n += 1
-            self.log(response(self.n, time.time()))
+            self.log(response(self.n, time.time() + offset))
 
     def agent_call(self, n: int, tid: str):
         inp = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Agent", "tool_use_id": tid, "cwd": "/w/r", "transcript_path": str(self.transcript), "tool_input": {"subagent_type": "general-purpose", "prompt": REVIEW_PROMPT.format(n=n)}}
@@ -112,10 +111,36 @@ class LoopTest(unittest.TestCase):
 
     def test_whole_loop_is_write_plus_rounds_of_review_and_fix(self):
         f = loops.forecast(100, "claude-sonnet-5-5", None, "r")
-        # 1.0 + 5.5 x 0.5 + 4.5 x 0.25
-        self.assertAlmostEqual(f["usd"]["expected"], 1.0 + 2.75 + 1.125)
-        self.assertAlmostEqual(f["usd"]["low"], 0.5 + 0.25)  # one round: no fix turn
-        self.assertAlmostEqual(f["usd"]["high"], 3.0 + 10 * 1.5 + 9 * 0.75)
+        # write, then 5.5 rounds of a review (0.5) and a fix turn (0.25)
+        self.assertAlmostEqual(f["usd"]["expected"], 1.0 + 5.5 * 0.75)
+        self.assertAlmostEqual(f["usd"]["low"], 0.5 + 1 * 0.375)
+        self.assertAlmostEqual(f["usd"]["high"], 3.0 + 10 * 2.25)
+        self.assertEqual(f["sources"]["review"], "the API's forecast for a general-purpose agent")
+
+    def test_parts_come_from_finished_loops_once_there_is_one(self):
+        shape = {"steps": 4, "first": 15000, "out_per_step": 800}
+        v.write_json(Path(self.tmp.name) / "loops-history.json", [{"repo": "r", "model": "claude-sonnet-5-5", "rounds": 4, "parts": {"write": {**shape, "steps": 9}, "review": shape, "fix": shape}}])
+        sent = []
+        with mock.patch.object(v, "api_estimate", side_effect=lambda parts, cap_usd=None: sent.append(parts) or fake_estimate(parts)):
+            f = loops.forecast(100, "claude-sonnet-5-5", None, "r")
+        by = {p["name"]: p for p in sent[0]}
+        self.assertEqual(by["write"]["steps"], 9)
+        self.assertEqual(by["review"]["prompt_tokens"], 15000)
+        self.assertNotIn("agent", by["fix"])
+        self.assertIn("1 finished loop", f["sources"]["fix"])
+        self.assertEqual(f["rounds"]["expected"], 5.5)  # rounds wait for 3 loops
+
+    def test_a_finished_loop_keeps_the_shape_of_each_part(self):
+        hook.prompt_submit({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/w/r", "transcript_path": str(self.transcript), "prompt": "/ponytail-task-to-pr x"})
+        self.spend(3)
+        self.agent_call(1, "t1")
+        self.spend(2, offset=5)
+        self.log(tool_result("t1", "ponytail-review (round 1): no findings."))
+        loops.on_stop({"session_id": "s1"})
+        parts = loops.finished()[0]["parts"]
+        self.assertEqual(parts["write"]["steps"], 3)
+        self.assertEqual(parts["fix"]["steps"], 2)
+        self.assertEqual(parts["write"]["first"], 1000)
 
     def test_main_thread_parts_start_from_the_sessions_context(self):
         self.log(response(1, time.time(), inp=50_000))
@@ -179,7 +204,7 @@ class LoopTest(unittest.TestCase):
     def test_open_loops_count_together(self):
         for sid in ("a", "b"):
             out = loops.on_prompt({"session_id": sid, "cwd": "/w/r", "prompt": "/ponytail-task-to-pr x"}, None)
-        self.assertIn("Other review loops still open: about USD 4.88", out["message"])
+        self.assertIn("Other review loops still open: about USD 5.12", out["message"])
 
     def test_hook_merges_round_check_with_the_subagent_check(self):
         out = hook.with_loop({"systemMessage": "Vernier spend check: general-purpose on sonnet: about USD 0.50."}, {"message": "review loop round 2: spent USD 9", "ask": True})
