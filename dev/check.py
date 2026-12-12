@@ -200,7 +200,7 @@ def package_rules() -> None:
     version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
     check(pkg.get("name") == PACKAGE and pkg.get("version") == version, f"package.json is {PACKAGE} {version}")
     check("scripts" not in pkg, "package.json has no scripts (nothing runs on npm install)")
-    needed = {".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".mcp.json", "hooks/hooks.json", "LICENSE", "README.md"}
+    needed = {".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".claude-plugin/icon.png", ".mcp.json", "hooks/hooks.json", "LICENSE", "README.md"}
     for f in (ROOT / "hooks" / "hooks.json", ROOT / ".mcp.json"):
         needed |= set(re.findall(r"CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", f.read_text()))
     needed |= {str(p.relative_to(ROOT)) for d in ("hooks", "statusline", "mcp") for p in (ROOT / d).glob("*.py")}
