@@ -487,9 +487,8 @@ def subagent_part(tool_input: dict, session_model: str | None, model: str | None
     agent_type = str(tool_input.get("subagent_type") or "general-purpose")
     level = thoroughness(prompt)
     part = {
-        "name": str(tool_input.get("subagent_type") or tool_input.get("description") or "subagent")[
-            :100
-        ],
+        # never the description: it is text about the task, and no task text leaves the machine
+        "name": agent_type[:100],
         "model": f"anthropic/{m}",
         "agent": {
             "type": agent_type,
