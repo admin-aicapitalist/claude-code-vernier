@@ -9,7 +9,7 @@
       "name": "vernier",
       "source": "./",
       "description": "Vernier checks for Claude Code. Spend check: before a subagent starts, what it will use of your plan's five-hour window (or of your spend cap), asked before it runs you out.",
-      "version": "0.11.0"
+      "version": "0.11.1"
     },
     {
       "name": "vernier-npm",
