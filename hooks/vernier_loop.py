@@ -199,11 +199,11 @@ def rounds_prior(repo: str | None) -> dict:
     same = [r for r in rows if repo and r.get("repo") == repo]
     use = same if len(same) >= LOOP_HISTORY_MIN else rows
     if len(use) < LOOP_HISTORY_MIN:
-        return {"low": 1, "expected": (1 + MAX_ROUNDS) / 2, "high": MAX_ROUNDS, "source": f"flat prior 1 to {MAX_ROUNDS} (fewer than {LOOP_HISTORY_MIN} finished loops on this machine)"}
+        return {"low": 1, "expected": (1 + MAX_ROUNDS) / 2, "high": MAX_ROUNDS, "source": f"a guess until {LOOP_HISTORY_MIN} review loops have finished on this machine"}
     n = sorted(r["rounds"] for r in use)
     q = statistics.quantiles(n, n=10, method="inclusive") if len(n) > 1 else [n[0]] * 9
     # the low end is always one round: any loop can end at its first review
-    return {"low": 1, "expected": statistics.median(n), "high": min(MAX_ROUNDS, max(q[-1], statistics.median(n))), "source": f"{len(n)} finished loops on this machine"}
+    return {"low": 1, "expected": statistics.median(n), "high": min(MAX_ROUNDS, max(q[-1], statistics.median(n))), "source": f"as your last {len(n)} review loops on this machine needed"}
 
 
 LOOP_PART_MIN = 1  # finished loops before a part's steps and sizes are this machine's own
@@ -299,7 +299,7 @@ def usd(x: float) -> str:
 
 
 def money(u: dict) -> str:
-    return f"USD {usd(u['expected'])} list price ({usd(u['low'])} to {usd(u['high'])})"
+    return f"about USD {usd(u['expected'])} at list price"
 
 
 def pct(x: float) -> str:
@@ -310,7 +310,7 @@ def pct(x: float) -> str:
 def share(u: dict, rate: float | None) -> str:
     if not rate:
         return ""
-    return f"about {pct(u['expected'] / rate)} of your five-hour window ({pct(u['low'] / rate)} to {pct(u['high'] / rate)}), "
+    return f"about {pct(u['expected'] / rate)} of your five-hour window, "
 
 
 def others_left(key: str, rate: float | None) -> float:
@@ -362,9 +362,9 @@ def start(key: str, sid: str, inp: dict, task: str, model: str, g: dict | None, 
     event = {"event": "loop_forecast", "session_id": sid, "loop": key, "repo": repo, "how": how, "model": model, "usd": f["usd"], "rounds": f["rounds"], "per": f["per"], "sources": f["sources"], "usd_per_pct": rate}
     r = f["rounds"]
     msg = (
-        f"review loop ({how}) on {model}: whole loop {share(f['usd'], rate) or 'about '}{money(f['usd'])}: "
-        f"write, then {r['expected']:g} rounds expected ({r['low']:g} to {r['high']:g}; {r['source']}) "
-        f"of a review agent (about USD {usd(f['per']['review']['expected'])}) and a fix turn "
+        f"review loop ({how}) on {model}: the whole loop should cost {share(f['usd'], rate)}{money(f['usd'])}. "
+        f"It writes the code, then runs about {r['expected']:g} review rounds ({r['source']}); "
+        f"each round is a review agent (about USD {usd(f['per']['review']['expected'])}) and a fix "
         f"(about USD {usd(f['per']['fix']['expected'])})."
     )
     other = others_left(key, rate)
@@ -460,11 +460,12 @@ def round_check(key: str, loop: dict, n: int, g: dict | None) -> dict:
     over = loop["spent"] > f["expected"]
     used = f" ({pct(loop['spent'] / rate)} of the window)" if rate else ""
     msg = (
-        f"review loop round {n}: spent USD {usd(loop['spent'])} so far{used} of a forecast {money(f)}; "
-        f"about USD {usd(left)} more expected ({exp_left_rounds:g} round(s) at about USD {usd(per_round)})." + trend
+        f"review loop round {n}: USD {usd(loop['spent'])} spent so far{used}, against a forecast of "
+        f"about USD {usd(f['expected'])} for the whole loop. About USD {usd(left)} more expected "
+        f"({exp_left_rounds:g} more round(s) at about USD {usd(per_round)} each)." + trend
     )
     if over:
-        msg += " Over the expected forecast."
+        msg += " The loop is over its forecast."
     if stalled:
         msg += " The findings are not dropping."
     v.log({"event": "loop_round", "session_id": loop["session_id"], "loop": key, "round": n, "spent": loop["spent"], "left": left, "findings": counts, "over": over, "stalled": stalled, "message": msg})

@@ -187,8 +187,8 @@ agent fixes what it found, round after round, until a reviewer finds nothing. Po
 
 - **Before the loop starts** (the prompt runs `/ponytail-task-to-pr`): the write turn, plus the rounds
   times one review agent and one fix turn, as a share of your five-hour window and in USD at list
-  price, low to high. The rounds are learned from this machine's finished loops (median, 10th and
-  90th percentile); until 3 have finished it says it uses a flat prior of 1 to 10 rounds.
+  price: the expected cost, one number. The rounds are learned from this machine's finished loops
+  (the median); until 3 have finished it says the rounds are a guess.
 - **At every round from the second**: what the loop has spent so far, what the rest should cost, and
   the findings per round. It asks when the loop has spent more than its expected forecast, or when
   the findings did not drop for two rounds.
