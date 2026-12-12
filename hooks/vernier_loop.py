@@ -341,7 +341,7 @@ def start(key: str, sid: str, inp: dict, task: str, model: str, g: dict | None, 
     rows[key] = loop
     _save(rows)
     v.start_work(sid, "review loop", f["usd"], (g or {}).get("cost_usd", 0.0))
-    v.log({"event": "loop_forecast", "session_id": sid, "loop": key, "repo": repo, "how": how, "model": model, "usd": f["usd"], "rounds": f["rounds"], "per": f["per"], "sources": f["sources"], "usd_per_pct": rate})
+    event = {"event": "loop_forecast", "session_id": sid, "loop": key, "repo": repo, "how": how, "model": model, "usd": f["usd"], "rounds": f["rounds"], "per": f["per"], "sources": f["sources"], "usd_per_pct": rate}
     r = f["rounds"]
     msg = (
         f"review loop ({how}) on {model}: whole loop {share(f['usd'], rate) or 'about '}{money(f['usd'])}: "
@@ -358,6 +358,7 @@ def start(key: str, sid: str, inp: dict, task: str, model: str, g: dict | None, 
         after = fh["pct"] + (f["usd"]["expected"] + other) / rate
         msg += f" The window is at {fh['pct']:.0f}%; after the loop about {after:.0f}%."
         ask = after > v.env_float("VERNIER_LIMIT_ASK_AT", 80)
+    v.log({**event, "message": msg, "asked": ask})
     return {"message": msg, "ask": ask}
 
 
@@ -449,7 +450,7 @@ def round_check(key: str, loop: dict, n: int, g: dict | None) -> dict:
         msg += " Over the expected forecast."
     if stalled:
         msg += " The findings are not dropping."
-    v.log({"event": "loop_round", "session_id": loop["session_id"], "loop": key, "round": n, "spent": loop["spent"], "left": left, "findings": counts, "over": over, "stalled": stalled})
+    v.log({"event": "loop_round", "session_id": loop["session_id"], "loop": key, "round": n, "spent": loop["spent"], "left": left, "findings": counts, "over": over, "stalled": stalled, "message": msg})
     return {"message": msg, "ask": over or stalled}
 
 
