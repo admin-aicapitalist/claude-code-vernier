@@ -124,6 +124,46 @@ def tool_result_text(transcript: str | None, tool_use_id: str | None) -> str | N
     return None
 
 
+def agent_file(transcript: str | None, tool_use_id: str | None) -> Path | None:
+    """The log of the subagent a tool call started: its .meta.json names the call (toolUseId)."""
+    if not transcript or not tool_use_id:
+        return None
+    main = Path(transcript)
+    for meta in (main.parent / main.stem / "subagents").glob("agent-*.meta.json"):
+        if v.read_json(meta, {}).get("toolUseId") == tool_use_id:
+            return meta.with_name(meta.name[: -len(".meta.json")] + ".jsonl")
+    return None
+
+
+def answer_text(transcript: str | None, tool_use_id: str | None) -> str | None:
+    """What a review agent answered. A background agent (Ponytail's reviewers run so) answers in
+    its own log, later than the call's result (which only says it started): its last text, when
+    it has finished; else the call's result in the main thread."""
+    f = agent_file(transcript, tool_use_id)
+    if f:
+        meta = v.read_json(f.with_name(f.stem + ".meta.json"), {})
+        last = None
+        try:
+            for line in f.read_text(errors="replace").splitlines():
+                if '"text"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("type") == "assistant":
+                    for blk in (d.get("message") or {}).get("content") or []:
+                        if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text", "").strip():
+                            last = blk["text"]
+        except OSError:
+            last = None
+        if meta.get("requestShape") == "background":
+            return last if meta.get("finished") else None
+        if last:
+            return last
+    return tool_result_text(transcript, tool_use_id)
+
+
 def findings(text: str | None) -> int | None:
     """How many findings a reviewer reported, from its answer in plain words: "no findings",
     "3 findings", "Must fix: 2, Should fix: 1", "2 must fix". Counts by group win over a total;
@@ -341,7 +381,7 @@ def on_agent(inp: dict, g: dict | None) -> dict | None:
         return None
     for r in loop["rounds"]:
         if r.get("findings") is None:
-            r["findings"] = findings(tool_result_text(loop["transcript"], r.get("tool_use_id")))
+            r["findings"] = findings(answer_text(loop["transcript"], r.get("tool_use_id")))
     spent = spent_since(loop["transcript"], loop["ts"])
     if spent is not None:
         loop["spent"] = spent
@@ -400,7 +440,7 @@ def on_stop(inp: dict) -> None:
         loop = rows[key]
         for r in loop["rounds"]:
             if r.get("findings") is None:
-                r["findings"] = findings(tool_result_text(loop["transcript"], r.get("tool_use_id")))
+                r["findings"] = findings(answer_text(loop["transcript"], r.get("tool_use_id")))
         last = loop["rounds"][-1]["findings"] if loop["rounds"] else None
         spent = spent_since(loop["transcript"], loop["ts"])
         if spent is not None:
@@ -452,17 +492,20 @@ def split_cost(loop: dict) -> dict:
                 fix += c
     except OSError:
         return {}
+    reviewers = {r.get("tool_use_id") for r in loop["rounds"]}
     for f in sorted((main.parent / main.stem / "subagents").glob("agent-*.jsonl")):
         meta = v.read_json(f.with_name(f.stem + ".meta.json"), {})
         try:
             rows = b.read_file(f)["rows"]
         except OSError:
             continue
-        if not rows or rows[0][b.TS] + 1 < first_review:
+        if not rows or rows[0][b.TS] + 1 < loop["ts"]:
             continue
         c = sum(b.usd(r, table) or 0.0 for r in rows)
-        if meta.get("agentType") in (None, "general-purpose") or "review" in str(meta.get("agentType")):
+        if meta.get("toolUseId") in reviewers:
             review += c
+        elif rows[0][b.TS] < first_review:
+            write += c  # a helper agent the writer started
         else:
             fix += c  # a helper agent the fixer started
     n = len(loop["rounds"])
