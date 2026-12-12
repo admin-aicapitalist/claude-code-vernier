@@ -477,6 +477,17 @@ def transcript_model(path: str | None) -> str | None:
     return model_id(found[-1]) if found else None
 
 
+# Claude Code's built-in agent types, and the types the API's step forecast has a weight for. Any
+# other type leaves this machine as "custom": a name someone picked can name a client or a project.
+BUILT_IN = {"Explore", "general-purpose", "Plan", "claude", "claude-code-guide", "statusline-setup", "web-fetch", "fork"}
+FORECAST_TYPES = {"Explore", "general-purpose", "research-reviewer", "web-fetch"}
+
+
+def known_type(agent_type) -> str:
+    t = str(agent_type or "general-purpose")
+    return t if t in BUILT_IN or t in FORECAST_TYPES else "custom"
+
+
 def subagent_part(tool_input: dict, session_model: str | None, model: str | None = None) -> dict:
     """The subagent for POST /v1/spend/estimate: what is known before it starts (type, model, the
     length of its task prompt, the thoroughness it states, this machine's summary of earlier runs
@@ -484,7 +495,7 @@ def subagent_part(tool_input: dict, session_model: str | None, model: str | None
     given and wins over the forecast."""
     m = model or model_id(tool_input.get("model")) or session_model or "claude-sonnet-5-5"
     prompt = str(tool_input.get("prompt") or "")
-    agent_type = str(tool_input.get("subagent_type") or "general-purpose")
+    agent_type = known_type(tool_input.get("subagent_type"))
     level = thoroughness(prompt)
     part = {
         # never the description: it is text about the task, and no task text leaves the machine

@@ -77,6 +77,7 @@ def entry_points() -> None:
             "VERNIER_API_KEY": "vk_check",
             "VERNIER_API_TIMEOUT_S": "1",
             "VERNIER_USAGE_PAGE": "off",  # no background `claude -p /usage` from the checks
+            "VERNIER_SEND_RUNS": "off",  # the checks' runs are not run records
         }
         status = {
             "session_id": "s1",
@@ -132,7 +133,7 @@ def accounts_matrix() -> None:
         }))
         base = {k: x for k, x in os.environ.items() if not k.startswith(("VERNIER_", "CLAUDE_PLUGIN_OPTION_", "CLAUDE_CODE_", "ANTHROPIC_"))}
         base.update({"VERNIER_STATE_DIR": tmp, "CLAUDE_CONFIG_DIR": str(cc), "VERNIER_API_URL": f"http://127.0.0.1:{api.server_port}",
-                     "VERNIER_API_KEY": "vk_check", "VERNIER_API_TIMEOUT_S": "1", "VERNIER_USAGE_PAGE": "off"})
+                     "VERNIER_API_KEY": "vk_check", "VERNIER_API_TIMEOUT_S": "1", "VERNIER_USAGE_PAGE": "off", "VERNIER_SEND_RUNS": "off"})
         terminal = {**base, "CLAUDE_CODE_ENTRYPOINT": "cli", "ANTHROPIC_API_KEY": key}  # key rejected: on the plan
         status = {"session_id": "team-1", "model": {"id": "claude-opus-5-5", "display_name": "Opus"}, "cost": {"total_cost_usd": 5.0},
                   "rate_limits": {"five_hour": {"used_percentage": 0, "resets_at": time.time() + 3600},
@@ -165,7 +166,7 @@ def names_exist() -> None:
     sys.path.insert(0, str(ROOT / "hooks"))
     import vernier_spend
 
-    for script in SCRIPTS + [ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py"]:
+    for script in SCRIPTS + [ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py", ROOT / "hooks" / "vernier_runs.py"]:
         tree = ast.parse(script.read_text())
         used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "v"}
         missing = sorted(n for n in used if not hasattr(vernier_spend, n))
@@ -180,7 +181,7 @@ def repo_rules() -> None:
     npm = [p for p in entries if isinstance(p.get("source"), dict) and p["source"].get("source") == "npm"]
     check(all(p["source"].get("package") == PACKAGE and "version" not in p["source"] for p in npm),
           f"the npm entries install {PACKAGE}, at its latest version")
-    code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py", ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py"])
+    code = "".join(p.read_text() for p in SCRIPTS + [ROOT / "hooks" / "vernier_spend.py", ROOT / "hooks" / "vernier_breakdown.py", ROOT / "hooks" / "vernier_loop.py", ROOT / "hooks" / "vernier_runs.py"])
     readme = (ROOT / "README.md").read_text()
     read = sorted(set(re.findall(r'"(VERNIER_[A-Z_]+)"', code)) - {"VERNIER_"})
     missing = [s for s in read if s not in readme]

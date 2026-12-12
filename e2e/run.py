@@ -102,7 +102,7 @@ def run_arm(case, arm: dict, plugin: Path, api_port: int) -> dict:
             **{k: v for k, v in os.environ.items() if not k.startswith(("VERNIER_", "CLAUDE_PLUGIN_OPTION_"))},
             "VERNIER_API_URL": f"http://127.0.0.1:{api_port}",
             "VERNIER_API_KEY": "vk_e2e",
-            "VERNIER_STATE_DIR": str(state),
+            "VERNIER_STATE_DIR": str(state), "VERNIER_SEND_RUNS": "off",
             "VERNIER_USAGE_PAGE": "off",
             "VERNIER_LIMIT_SUBAGENT_CALLS": str(case.LIMIT),
             "E2E_ANSWERS": json.dumps(arm["answers"]),
@@ -150,7 +150,7 @@ def run_account_arm(case, arm: dict, plugin: Path, api_port: int, state: Path) -
             env.pop(k, None)
         env.update({
             "VERNIER_API_URL": f"http://127.0.0.1:{api_port}", "VERNIER_API_KEY": "vk_e2e",
-            "VERNIER_STATE_DIR": str(state), "VERNIER_USAGE_PAGE": "off", **arm.get("env", {}),
+            "VERNIER_STATE_DIR": str(state), "VERNIER_USAGE_PAGE": "off", "VERNIER_SEND_RUNS": "off", **arm.get("env", {}),
         })
         before = (state / "log.jsonl").read_text().count("\n") if (state / "log.jsonl").exists() else 0
         cmd = ["claude", "-p", case.PROMPT, "--model", "haiku", "--output-format", "json", "--permission-mode", "bypassPermissions",
@@ -203,7 +203,7 @@ def run_spend(case, plugin: Path, api_port: int) -> list[dict]:
         for name, body in case.FILES.items():
             (proj / name).write_text(body)
         env = {k: x for k, x in os.environ.items() if not k.startswith(("VERNIER_", "CLAUDE_PLUGIN_OPTION_"))}
-        env.update({"VERNIER_API_URL": f"http://127.0.0.1:{api_port}", "VERNIER_API_KEY": "vk_e2e", "VERNIER_STATE_DIR": str(state),
+        env.update({"VERNIER_API_URL": f"http://127.0.0.1:{api_port}", "VERNIER_API_KEY": "vk_e2e", "VERNIER_STATE_DIR": str(state), "VERNIER_SEND_RUNS": "off",
                     "VERNIER_USAGE_PAGE": "off", "VERNIER_MODE": "shadow"})
         for run in case.RUNS:
             cmd = ["claude", "-p", run["prompt"], "--model", "haiku", "--output-format", "json", "--permission-mode", "bypassPermissions",
@@ -365,7 +365,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="vernier-e2e-state-") as state:
             for seed in getattr(case, "SEED", []):  # what other sessions on this computer saved first
                 env = {k: x for k, x in os.environ.items() if not k.startswith("VERNIER_")}
-                env.update({"VERNIER_STATE_DIR": state, "VERNIER_USAGE_PAGE": "off", **seed.get("env", {})})
+                env.update({"VERNIER_STATE_DIR": state, "VERNIER_USAGE_PAGE": "off", "VERNIER_SEND_RUNS": "off", **seed.get("env", {})})
                 status = {**seed["status"], "rate_limits": {k: {**w, "resets_at": time.time() + w.pop("resets_in_s")} for k, w in json.loads(json.dumps(seed["status"]["rate_limits"])).items()}}
                 subprocess.run([sys.executable, str(plugin / "statusline" / "vernier_statusline.py")], input=json.dumps(status), env=env, capture_output=True, text=True, timeout=30)
             results = [run_account_arm(case, arm, plugin, api.server_port, Path(state)) for arm in case.ARMS]

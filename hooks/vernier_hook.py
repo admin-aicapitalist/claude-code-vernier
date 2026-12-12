@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vernier_spend as v  # noqa: E402
 import vernier_loop as loops  # noqa: E402
+import vernier_runs as runs  # noqa: E402
 
 SUBAGENT_TOOLS = ("Agent", "Task")
 # permission modes where a hook's "ask" may never reach the person (auto: settled with no prompt
@@ -181,6 +182,16 @@ def session_start(inp: dict) -> dict | None:
         flag = vernier_breakdown.session_flag()
         if flag:
             parts.append(flag)
+    if runs.enabled() and v.first_time("runs_notice"):
+        parts.append(
+            "to measure its forecast it sends numbers about each finished subagent (tokens, steps, "
+            "type, model; never prompts, answers or paths) to the Vernier API; VERNIER_SEND_RUNS=off "
+            "stops it (README, Run records)"
+        )
+    try:
+        runs.maybe_send()
+    except Exception as e:
+        v.log({"event": "runs_error", "error": f"{type(e).__name__}: {e}"[:300]})
     v.log({"event": "session_start", "session_id": inp.get("session_id")})
     return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
 
@@ -348,6 +359,10 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
         v.log({"event": "api_error", "session_id": sid, "status": e.code})
         return {"systemMessage": f"Vernier spend check skipped: {why}."}
     mine = est["parts"][0]
+    try:
+        runs.keep_forecast(inp.get("tool_use_id"), part, mine)
+    except Exception as e:  # run records never stop the check
+        v.log({"event": "runs_error", "error": f"{type(e).__name__}: {e}"[:300]})
     if not mine.get("priced"):
         v.log({"event": "subagent", "session_id": sid, "unpriced": model})
         return {"systemMessage": f"Vernier spend check: no price for {model}; not estimated."}
@@ -483,7 +498,11 @@ def main() -> int:
         elif event == "Stop":
             loops.on_stop(inp)
         elif event == "SubagentStop":
-            v.stop_work(inp.get("session_id") or "unknown", inp.get("agent_type"))
+            v.stop_work(inp.get("session_id") or "unknown", v.known_type(inp.get("agent_type")))
+            try:
+                runs.on_subagent_stop(inp, v.gauge(inp.get("session_id"), inp.get("transcript_path")))
+            except Exception as e:  # run records never stop anything
+                v.log({"event": "runs_error", "error": f"{type(e).__name__}: {e}"[:300]})
         elif event == "PreToolUse":
             sid = inp.get("session_id") or "unknown"
             call = json.dumps([inp.get("tool_name"), inp.get("tool_input")], sort_keys=True)
@@ -515,7 +534,7 @@ def main() -> int:
                 decision = ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
                 if decision == "deny":  # held: it did not start
                     ti = inp.get("tool_input") or {}
-                    name = str(ti.get("subagent_type") or "general-purpose")[:100]  # as subagent_part names it
+                    name = v.known_type(ti.get("subagent_type"))  # as subagent_part names it
                     v.stop_work(sid, name)
                     v.unpend(sid, name)
             elif out is None and g and g.get("windows"):

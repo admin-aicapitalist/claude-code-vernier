@@ -510,6 +510,13 @@ def finish(key: str, loop: dict) -> None:
     hist = finished()[-199:] + [row]
     v.write_json(v.state_dir() / "loops-history.json", hist)
     v.log({"event": "loop_end", "session_id": loop["session_id"], "loop": key, **{k: row[k] for k in ("rounds", "spent", "forecast", "usd", "parts", "findings")}})
+    if split.get("main_tokens"):
+        try:
+            import vernier_runs
+
+            vernier_runs.loop_record(key, loop, split["main_tokens"], v.gauge(loop["session_id"], loop.get("transcript")))
+        except Exception as e:  # run records never stop the loop check
+            v.log({"event": "runs_error", "error": f"{type(e).__name__}: {e}"[:300]})
 
 
 def _turns(rows: list, cuts: list[float]) -> list[list]:
@@ -576,4 +583,12 @@ def split_cost(loop: dict) -> dict:
         "review": sum(cost(r) for r in reviews) / max(len(reviews), 1),
         "fix": (sum(cost(t) for t in turns[1:]) + sum(cost(h) for h in helpers)) / n,
     }
-    return {"usd": usd, "parts": {"write": _shape(turns[:1]), "review": _shape(reviews), "fix": _shape(turns[1:])}}
+    main_rows = [r for t in turns for r in t]
+    main_tokens = {
+        "input": sum(r[b.IN] for r in main_rows),
+        "cache_read": sum(r[b.CR] for r in main_rows),
+        "cache_write_5m": sum(r[b.CW5] for r in main_rows),
+        "cache_write_1h": sum(r[b.CW1] for r in main_rows),
+        "output": sum(r[b.OUT] for r in main_rows),
+    }
+    return {"usd": usd, "parts": {"write": _shape(turns[:1]), "review": _shape(reviews), "fix": _shape(turns[1:])}, "main_tokens": main_tokens}
