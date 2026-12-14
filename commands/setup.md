@@ -3,7 +3,7 @@ description: Switch the Claude Code status line to Vernier's (your plan's five-h
 ---
 
 Set up the Vernier status line for this person. It shows their plan's five-hour and weekly window
-usage and the session's list-price spend, and it is how the Vernier spend check learns where the
+usage and the session's list-price spend, and it is how the Vernier cost forecast learns where the
 plan's windows stand (Claude Code gives these numbers only to the status line).
 
 1. Install the script (this works right after installing the plugin, before any new session): run

@@ -15,7 +15,7 @@ PreToolUse on any tool: asks once when a window passes the mark (and at 95% and 
 pace. Past 100% of a window, a plan with extra usage bills every request (Claude Code does not
 say whether the plan has it), so every subagent is asked about in USD at list price.
 
-Enforce (the default) asks; VERNIER_MODE=shadow only notes. In default mode Claude Code shows the
+Live (the default, `enforce` also works) asks; VERNIER_MODE=dry-run (or `shadow`) only notes. In default mode Claude Code shows the
 ask. In auto mode it may not: on one Mac (Dec 4, v2.1.337) six asks were settled with no prompt,
 while a Linux machine on the same version showed them. So in auto, bypassPermissions and dontAsk
 the call is held instead (denied with the question): Claude asks in the chat, and the same call
@@ -93,7 +93,7 @@ def subagent_calls(inp: dict) -> dict | None:
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
-                    f"Vernier spend check: {msg} Stop here: make no more tool calls, and return "
+                    f"Vernier forecast: {msg} Stop here: make no more tool calls, and return "
                     "what you have found so far with a short note of what is left undone."
                 ),
             }
@@ -101,9 +101,13 @@ def subagent_calls(inp: dict) -> dict | None:
     return say(msg + " Let it go on?", ask=True)
 
 
+DRY_RUN = ("dry-run", "dry run", "dryrun", "shadow")  # the mode values that only note
+
+
 def enforce() -> bool:
-    """Enforce is the default (the founder, Dec 4); VERNIER_MODE or the installed `mode` may say shadow."""
-    return v.env("VERNIER_MODE").lower() != "shadow"
+    """Live (enforce) is the default (the founder, Dec 4); VERNIER_MODE or the installed `mode` may
+    say dry-run (or shadow, its old name)."""
+    return v.env("VERNIER_MODE").lower().replace("_", "-") not in DRY_RUN
 
 
 def say(msg: str, ask: bool) -> dict | None:
@@ -113,14 +117,14 @@ def say(msg: str, ask: bool) -> dict | None:
     if ask and enforce() and CALL["mode"] in NO_QUESTIONS:
         if v.held_before(CALL["session_id"], CALL["call"], CALL["prompt_id"], CALL["transcript"]):
             v.log({"event": "held_retry_allowed", "session_id": CALL["session_id"]})
-            return {"systemMessage": f"Vernier spend check: you said yes. {msg}"}
+            return {"systemMessage": f"Vernier forecast: you said go. {msg}"}
         v.hold(CALL["session_id"], CALL["call"], CALL["prompt_id"])
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
-                    f"Vernier spend check, held for the person's answer: {msg} "
+                    f"Vernier forecast, HOLD until the person says go: {msg} "
                     "Ask the person this question in the chat now and wait for their answer. "
                     "If they say yes, make exactly the same call again within 10 minutes and it "
                     "goes through (only after their answer: made again before it, it stays "
@@ -133,16 +137,16 @@ def say(msg: str, ask: bool) -> dict | None:
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "ask",
-                "permissionDecisionReason": f"Vernier spend check: {msg}",
+                "permissionDecisionReason": f"Vernier forecast: {msg}",
             }
         }
-    prefix = "Vernier spend check (shadow, would ask): " if ask else "Vernier spend check: "
+    prefix = "Vernier forecast (dry run, would ask): " if ask else "Vernier forecast: "
     return {"systemMessage": prefix + msg}
 
 
 def session_start(inp: dict) -> dict | None:
     g = v.gauge(inp.get("session_id"), inp.get("transcript_path"))
-    mode = "enforce" if enforce() else "shadow"
+    mode = "live" if enforce() else "dry run"
     cap = v.env("VERNIER_SPEND_CAP_USD")
     parts = [f"on ({mode})", account_line()]
     if g and g.get("windows"):
@@ -155,7 +159,7 @@ def session_start(inp: dict) -> dict | None:
         past = fh and fh["pct"] >= ask_at()
         parts.append(f"{'already past' if past else 'asks before'} the {ask_at():.0f}% mark")
     elif cap:
-        parts.append(f"spend cap USD {float(cap):.2f}")
+        parts.append(f"burn plan USD {float(cap):.2f}")
     elif v.account().get("billing") != "subscription":
         parts.append(f"asks in USD{billed_to()}")
     elif v.account().get("entrypoint") == "claude-desktop":
@@ -193,7 +197,7 @@ def session_start(inp: dict) -> dict | None:
     except Exception as e:
         v.log({"event": "runs_error", "error": f"{type(e).__name__}: {e}"[:300]})
     v.log({"event": "session_start", "session_id": inp.get("session_id")})
-    return {"systemMessage": "Vernier spend check " + "; ".join(parts) + "."}
+    return {"systemMessage": "Vernier forecast " + "; ".join(parts) + "."}
 
 
 def finish_line(w: dict, g: dict, sid: str) -> str:
@@ -303,7 +307,7 @@ def without_key(inp: dict, g: dict | None, sid: str, who: str) -> dict | None:
     v.log({"event": "subagent", "session_id": sid, "no_key": True, "asked": bool(lines), "fan_out": fan_n})
     if lines:
         return say(" ".join(lines) + (f" Not forecast: {key_help()}." if first else " Not forecast (no Vernier key).") + " Run it?", ask=True)
-    return {"systemMessage": f"Vernier spend check: {key_help()}."} if first else None
+    return {"systemMessage": f"Vernier forecast: {key_help()}."} if first else None
 
 
 def billed_to() -> str:
@@ -357,7 +361,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
             429: "a plan or rate limit was reached: ask Claude to show your Vernier account",
         }.get(e.code, f"the API answered {e.code}")
         v.log({"event": "api_error", "session_id": sid, "status": e.code})
-        return {"systemMessage": f"Vernier spend check skipped: {why}."}
+        return {"systemMessage": f"Vernier forecast skipped: {why}."}
     mine = est["parts"][0]
     try:
         runs.keep_forecast(inp.get("tool_use_id"), part, mine)
@@ -365,7 +369,7 @@ def subagent(inp: dict, g: dict | None) -> dict | None:
         v.log({"event": "runs_error", "error": f"{type(e).__name__}: {e}"[:300]})
     if not mine.get("priced"):
         v.log({"event": "subagent", "session_id": sid, "unpriced": model})
-        return {"systemMessage": f"Vernier spend check: no price for {model}; not estimated."}
+        return {"systemMessage": f"Vernier forecast: no price for {model}; not estimated."}
     usd = mine["usd"]
     alt = est["parts"][1] if cheaper and est["parts"][1].get("priced") else None
     earlier = v.pending(sid, {"usd": usd["expected"], "name": part["name"]})
@@ -460,7 +464,7 @@ def with_loop(out: dict | None, extra: dict | None) -> dict | None:
         return out
     asked = hso.get("permissionDecision") == "ask"
     prior = hso.get("permissionDecisionReason") or (out or {}).get("systemMessage") or ""
-    prior = re.sub(r"^Vernier spend check(?: \(shadow, would ask\))?: ", "", prior)
+    prior = re.sub(r"^Vernier (?:spend check|forecast)(?: \((?:shadow|dry run), would ask\))?: ", "", prior)
     prior = prior.replace(" Run it?", "")
     msg = " ".join(x for x in (loop_note(extra["message"]), prior) if x)
     ask = asked or extra["ask"]
@@ -479,7 +483,7 @@ def prompt_submit(inp: dict) -> dict | None:
         return {"systemMessage": f"Vernier review loop forecast skipped: the API answered {e.code}."}
     if not f:
         return None
-    text = "Vernier spend check: " + loop_note(f["message"]) + (" Past your ask mark: the first review agent will ask." if f["ask"] else "")
+    text = "Vernier forecast: " + loop_note(f["message"]) + (" Past your ask mark: the first review agent will ask." if f["ask"] else "")
     return {"systemMessage": text, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
@@ -546,7 +550,7 @@ def main() -> int:
                 out["systemMessage"] = " ".join(x for x in (note, out.get("systemMessage")) if x)
     except Exception as e:  # fail open: a broken spend check never stops a tool
         v.log({"event": "error", "error": f"{type(e).__name__}: {e}"[:300]})
-        out = {"systemMessage": f"Vernier spend check skipped ({type(e).__name__})."}
+        out = {"systemMessage": f"Vernier forecast skipped ({type(e).__name__})."}
     if out:
         sys.stdout.write(json.dumps(out) + "\n")
     return 0

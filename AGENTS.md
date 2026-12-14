@@ -1,7 +1,7 @@
 # AGENTS.md: installing Vernier for Claude Code
 
 For an AI agent setting this plugin up for a person. What it does: before a subagent starts, it
-checks what the subagent will cost (share of the five-hour and weekly window on Pro, Max or Team
+forecasts what the subagent will cost (share of the five-hour and weekly window on Pro, Max or Team
 plans, or USD on pay per token) and asks the person before one would take a window past 80%.
 Details: [README.md](README.md).
 
@@ -32,7 +32,7 @@ Set them the same way (`--values-stdin` with a JSON object; options left out kee
 | Option | Default | |
 |---|---|---|
 | `api_key` | | required, the person's key |
-| `mode` | `enforce` | `shadow`: notes only, never asks or stops |
+| `mode` | `live` | `dry-run`: notes only, never asks or holds (`enforce` and `shadow` still work) |
 | `ask_at` | `80` | % of a window at which it asks |
 | `subagents_per_prompt` | `5` | subagents one prompt may start before it asks; `0`: never |
 | `subagent_calls` | `100` | tool calls one subagent may make before it asks; `0`: never |
@@ -42,13 +42,13 @@ Environment variables (`VERNIER_*`) for scripts and CI are in the README's setti
 
 ## Other MCP clients
 
-Without Claude Code's hooks, the checks are also a remote MCP server (in the MCP Registry as
+Without Claude Code's hooks, the cost forecast and live evals are also a remote MCP server (in the MCP Registry as
 `net.aicapitalist/vernier`): `https://mcp.aicapitalist.net/v1/mcp`, streamable HTTP, header
 `X-API-Key` with the same key. Tools: `vernier_estimate_spend`, `vernier_check_action`,
-`vernier_account`, `vernier_recent_verdicts`. These check what the client sends; the plugin's
-plan-window readings stay with the plugin.
+`vernier_account`, `vernier_recent_verdicts`. These evaluate what the client sends; the
+plugin's plan-window readings stay with the plugin.
 
 ## Plans
 
-Free: the spend check with no monthly limit, plus 10,000 other checks a month. Paid: EUR 25 a
+Free: the cost forecast with no monthly limit, plus 10,000 live evals a month. Paid: EUR 25 a
 month. Our own 30-day agent bill, run by run: https://www.aicapitalist.net/cost

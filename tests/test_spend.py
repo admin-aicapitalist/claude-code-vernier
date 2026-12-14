@@ -334,6 +334,18 @@ class SpendTest(unittest.TestCase):
         auto = [call(i, "auto", "a2") for i in range(1, 8)]
         self.assertEqual(auto, ["go", "go", "go", "deny", "deny", "deny", "deny"])
 
+    def test_dry_run_mode_never_asks(self):
+        os.environ.update(VERNIER_MODE="dry-run", VERNIER_USD_PER_PCT="0.1")
+        v.save_gauge(status("s1", 75, 1.0))
+        with mock.patch.object(v, "api_estimate", fake_estimate):
+            out = self.run_hook(self.agent())
+        self.assertNotIn("hookSpecificOutput", out)
+        self.assertIn("Vernier forecast (dry run, would ask)", out["systemMessage"])
+
+    def test_live_mode_is_enforce(self):
+        os.environ.update(VERNIER_MODE="live")
+        self.assertTrue(hook.enforce())
+
     def test_shadow_mode_never_asks(self):
         os.environ.update(VERNIER_MODE="shadow", VERNIER_USD_PER_PCT="0.1")
         v.save_gauge(status("s1", 75, 1.0))
@@ -415,7 +427,7 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(d["permissionDecision"], "deny")
         self.assertIn("Ask the person", d["permissionDecisionReason"])
         self.assertNotIn("hookSpecificOutput", again)
-        self.assertIn("you said yes", again["systemMessage"])
+        self.assertIn("you said go", again["systemMessage"])
         running = [r for r in json.loads((Path(self.tmp.name) / "work.json").read_text()) if not r["done"]]
         self.assertEqual(len(running), 1, "the held call is not counted as running")
 
@@ -478,7 +490,7 @@ class SpendTest(unittest.TestCase):
         v.save_gauge(status("s1", 10, 1.0))
         with mock.patch.object(v, "api_estimate", side_effect=OSError("down")):
             out = self.run_hook(self.agent())
-        self.assertEqual(out, {"systemMessage": "Vernier spend check skipped (OSError)."})
+        self.assertEqual(out, {"systemMessage": "Vernier forecast skipped (OSError)."})
 
 
 

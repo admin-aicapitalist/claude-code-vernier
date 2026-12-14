@@ -1,10 +1,10 @@
 # Vernier for Claude Code
 
-The `vernier` plugin: Vernier's checks in Claude Code, calling the hosted Vernier API. Before a
-subagent starts, it says what the run will cost (a share of your plan's five-hour window, or USD on
-an API key), and asks first when the run would take you past 80%.
+The `vernier` plugin: Vernier's cost forecast and live evals in Claude Code, calling the hosted
+Vernier API. Before a subagent starts, it says what the run will cost (a share of your plan's
+five-hour window, or USD on an API key), and puts a HOLD on it when the run would take you past 80%.
 
-![The spend check asking before a subagent that would take the five-hour window from 77% to about 82%](docs/img/spend-check-ask.png)
+![The cost forecast asking before a subagent that would take the five-hour window from 77% to about 82%](docs/img/spend-check-ask.png)
 
 The plugin's own output, with the window set to 77% for the picture.
 
@@ -17,7 +17,7 @@ The plugin's own output, with the window set to 77% for the picture.
 | **$2,758** | 592 | $0.68 | **$652** |
 
 1 run in 10 costs 10x the typical run or more, and those runs are 74% of the bill. The spend
-check forecasts a subagent's cost before it starts:
+forecast tells a subagent's cost before it starts:
 
 ![Cost forecast, tested on 119 held-out subagent runs it never saw: 96% never under-forecast by more than 2x, 65% within 2x of the real cost, 74% inside the range it gave, Spearman 0.47](docs/img/cost-forecast.png)
 
@@ -41,7 +41,7 @@ leaves it alone and `/vernier:setup` switches it. Change the key or settings lat
 **From npm instead.** The same plugin is on npm as
 [`@aicapitalist/claude-code-vernier`](https://www.npmjs.com/package/@aicapitalist/claude-code-vernier).
 If you have npm, install `vernier-npm@vernier` in place of `vernier@vernier`: install one of the
-two, not both, or every check runs twice. On npm 12, Claude Code's npm install fails with
+two, not both, or every forecast runs twice. On npm 12, Claude Code's npm install fails with
 `EALLOWREMOTE` ([anthropics/claude-code#98362](https://github.com/anthropics/claude-code/issues/98362));
 until that is fixed, install and update from a terminal with the setting for that one command:
 
@@ -102,16 +102,16 @@ For each run, the report matched Claude Code's own cost for it to four decimal p
 - Ask Claude in plain words too ("which subagent cost the most this week?"): the MCP tool
   `vernier_spend_breakdown` answers.
 
-## Spend check
+## Cost forecast
 
-Before a subagent starts, Vernier estimates what it will cost and asks you first when it would run
-you out:
+Before a subagent starts, Vernier forecasts what it will cost and asks you first (a HOLD until you
+say go) when it would use up your window or your burn plan:
 
 - **On a plan** (Pro, Max, Team): when it would push your five-hour window past 80%, and before
   every subagent while your week is past 80%.
-- **Pay per token:** when the session would pass your USD cap.
+- **Pay per token:** when the session would pass your burn plan in USD.
 - **Many subagents:** when one prompt starts more than 5.
-- **A long subagent:** it stops at 100 tool calls until you let it go on.
+- **A long subagent:** it holds at 100 tool calls until you let it go on.
 - **Extra usage:** past 100% of a window it says so, and asks about each subagent in USD.
 
 During a session it tells you when a window passes 80%, 95% and 100%, and whether what is running
@@ -120,24 +120,24 @@ will finish before the reset.
 The estimate comes from the Vernier API. The plugin sends the subagent's type and model, the length
 of its prompt (never the text) and a summary of your earlier runs on this machine (numbers only).
 
-**Modes.** `enforce` (default) asks; `shadow` only notes what it would ask. Where Claude Code shows
-no question (auto, bypassPermissions, dontAsk), the call is held and Claude asks you in the chat;
-after your answer the same call goes through. An unattended run stays held. A broken check never
-stops a tool.
+**Modes.** `live` (default; `enforce` also works) asks; `dry-run` (or `shadow`) only notes what it
+would ask. Where Claude Code shows no question (auto, bypassPermissions, dontAsk), the call is held
+and Claude asks you in the chat; after your answer the same call goes through. An unattended run
+stays held. A broken forecast never holds a tool.
 
 | Setting | Default | |
 |---|---|---|
 | `VERNIER_API_URL`, `VERNIER_API_KEY` | | the Vernier API and your key |
-| `VERNIER_MODE` | `enforce` | `shadow` for notes only |
+| `VERNIER_MODE` | `live` | `dry-run` for notes only (`enforce` and `shadow` still work) |
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
-| `VERNIER_SPEND_CAP_USD` | | pay per token: the session's cap |
+| `VERNIER_SPEND_CAP_USD` | | pay per token: the session's burn plan in USD |
 | `VERNIER_LIMIT_SUBAGENTS_PER_PROMPT` | `5` | subagents one prompt may start before it asks; `0`: never |
 | `VERNIER_LIMIT_SUBAGENT_CALLS` | `100` | tool calls one subagent may make before it asks; `0`: never |
 | `VERNIER_SUBAGENT_STEPS`, `VERNIER_SUBAGENT_MAX_STEPS` | forecast | fix a subagent's expected steps and its long run |
 | `VERNIER_SUBAGENT_BASE_TOKENS`, `VERNIER_SUBAGENT_OUTPUT_TOKENS` | forecast | a subagent's first request (system prompt and tools) before its task, and its output per step |
 | `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
 | `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
-| `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the check gives up |
+| `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the forecast gives up |
 | `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show extra usage; `off` stops it |
 | `VERNIER_SPEND_FLAG` | `on` | the spend flag in the session start message; `off` stops it |
 | `VERNIER_SPEND_FLAG_X` | `2` | how many times its usual an agent type or run costs before it is flagged |
@@ -173,7 +173,7 @@ after asking.
 
 Some tools run a loop no one watches: write the code, then a fresh agent reviews it and the main
 agent fixes what it found, round after round, until a reviewer finds nothing. Ponytail's
-`/ponytail-task-to-pr` does this for up to 10 rounds per task. The spend check forecasts the
+`/ponytail-task-to-pr` does this for up to 10 rounds per task. The cost forecast covers the
 **whole loop**, not one reviewer at a time:
 
 - **Before the loop starts** (the prompt runs `/ponytail-task-to-pr`): the write turn, plus the rounds
@@ -206,16 +206,16 @@ real model in [`e2e/`](e2e/README.md), with the reports, including the runs that
 
 ## Your numbers, in Claude Code
 
-Ask Claude in plain words, for example "how many Vernier checks have I used this month?", "what
-did Vernier block this week?" or "what did the spend check estimate today?". The plugin's MCP
+Ask Claude in plain words, for example "how many Vernier evals have I used this month?", "what
+did Vernier hold this week?" or "what did the cost forecast estimate today?". The plugin's MCP
 server (`mcp/vernier_mcp.py`, standard library only) answers with your key:
 
 | Tool | What it reads |
 |---|---|
-| `vernier_account` | plan, checks and model checks used this month against the plan's limits, reset date, upgrade link |
-| `vernier_verdicts` | verdicts per agent and per check over a period (default the last 7 days) |
-| `vernier_recent_verdicts` | the latest verdicts: when, agent, tool, verdict, why |
-| `vernier_spend_history` | what the spend check estimated and asked on this machine (its local log) |
+| `vernier_account` | plan, evals and model evals used this month against the plan's limits, reset date, upgrade link |
+| `vernier_verdicts` | readings (GO, HOLD, ASK, NO READING) per agent and per eval over a period (default the last 7 days) |
+| `vernier_recent_verdicts` | the latest readings: when, agent, tool, reading, why |
+| `vernier_spend_history` | what the cost forecast estimated and asked on this machine (its local log) |
 | `vernier_spend_breakdown` | what was spent per agent, per run and per model on this machine (from the transcripts; only the price list is fetched) |
 
 ## Try it locally
@@ -225,8 +225,8 @@ with today's prices and opens a fresh Claude Code session with the plugin and th
 your settings. The API stops when Claude Code exits.
 
 ```
-dev/try-local.sh                        # asks (enforce)
-VERNIER_MODE=shadow dev/try-local.sh    # notes only
+dev/try-local.sh                        # asks (live)
+VERNIER_MODE=dry-run dev/try-local.sh   # notes only
 ```
 
 Tests: `uv run --no-project python -m unittest discover tests`.

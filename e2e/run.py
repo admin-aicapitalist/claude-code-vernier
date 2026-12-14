@@ -282,8 +282,8 @@ def subagent_messages(session_id: str | None, proj: Path) -> list[str]:
     out = []
     for log in base.glob(f"*/{session_id}.jsonl"):
         for line in log.read_text(errors="replace").splitlines():
-            if "Vernier spend check" in line:
-                for m in __import__("re").findall(r"Vernier spend check[^\"]*", line):
+            if "Vernier spend check" in line or "Vernier forecast" in line:
+                for m in __import__("re").findall(r"Vernier (?:spend check|forecast)[^\"]*", line):
                     out.append(m)
     return out
 
