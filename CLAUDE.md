@@ -4,8 +4,17 @@ The `vernier` plugin for Claude Code. This repo is public: write everything in i
 
 - Never write the founder's name in code, comments, docs, tests or commit messages: say "the
   founder". The one exception is the copyright line in `LICENSE`, which needs the legal name.
-- No em dashes. Product name: Vernier API. The two kinds of checks are "code checks" and "model
-  checks".
+- No em dashes. Product name: Vernier API. In code the two kinds of checks are "code checks" and
+  "model checks"; in anything a user reads they are "code evals" and "model evals".
+- Public words (the Dec 14 glossary): what a user or buyer reads speaks offense, not the safety
+  budget. check -> eval (live eval or inline eval when it runs before an action), check pack or
+  verifier -> eval suite, verdict -> reading, BLOCK / ALLOW / ESCALATE / ABSTAIN -> HOLD / GO /
+  ASK / NO READING, stop -> hold, caught -> held before it ran, false alarm -> needless hold, rule
+  or policy -> spec, approval -> sign-off, shadow / enforce -> dry run / live, spend cap or budget
+  -> burn plan, confidence bounds -> tolerance, the audit -> Autopilot Readiness Report. Kept as
+  they are: guard, forecast, warning, monitor, datasheet. No car metaphors. Wire names never
+  change (API paths, verdict values, pack ids, field names, MCP tool names, `mode` values): a new
+  name comes as an alias next to the old one. Numbers and status labels stay exactly as measured.
 - Dev commands (checks, tests, e2e, release) run through uv: `uv run --no-project python ...`. What
   Claude Code runs on a user's machine (`hooks/hooks.json`, `.mcp.json`) stays `python3`: users may
   not have uv.
