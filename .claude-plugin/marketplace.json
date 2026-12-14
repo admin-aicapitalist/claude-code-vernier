@@ -8,8 +8,8 @@
     {
       "name": "vernier",
       "source": "./",
-      "description": "Vernier checks for Claude Code. Spend check: before a subagent starts, what it will use of your plan's five-hour window (or of your spend cap), asked before it runs you out.",
-      "version": "0.12.0"
+      "description": "Vernier for Claude Code: before a subagent starts, a forecast of what it will use of your plan's five-hour window (or of your burn plan in USD), and a HOLD before it would use it up. Ask Claude for your Vernier numbers: plan use, readings, forecast history.",
+      "version": "0.13.0"
     },
     {
       "name": "vernier-npm",
@@ -17,8 +17,8 @@
         "source": "npm",
         "package": "@aicapitalist/claude-code-vernier"
       },
-      "description": "The same Vernier plugin, installed from npm (needs npm on this machine). Install this or vernier, not both."
+      "description": "Vernier for Claude Code: before a subagent starts, a forecast of what it will use of your plan's five-hour window (or of your burn plan in USD), and a HOLD before it would use it up. Ask Claude for your Vernier numbers: plan use, readings, forecast history."
     }
   ],
-  "description": "Vernier checks for Claude Code: the spend check asks before a subagent would run you out of your plan's window."
+  "description": "Vernier for Claude Code: a cost forecast before each subagent, and a HOLD before one would use up your plan's window."
 }

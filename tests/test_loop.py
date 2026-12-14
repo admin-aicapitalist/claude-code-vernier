@@ -216,7 +216,7 @@ class LoopTest(unittest.TestCase):
     def test_hook_merges_round_check_with_the_subagent_check(self):
         out = hook.with_loop({"systemMessage": "Vernier spend check: general-purpose on sonnet: about USD 0.50."}, {"message": "review loop round 2: spent USD 9", "ask": True})
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertTrue(reason.startswith("Vernier spend check: review loop round 2"))
+        self.assertTrue(reason.startswith("Vernier forecast: review loop round 2"))
         self.assertIn("general-purpose on sonnet", reason)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
         held = {"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "held"}}

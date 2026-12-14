@@ -1,13 +1,13 @@
 """Vernier's MCP server for Claude Code: your numbers, when you ask for them. Standard library only.
 
-Ask Claude things like "how many Vernier checks have I used this month?" or "what did the spend
-check say today?" and it calls these tools:
+Ask Claude things like "how many Vernier evals have I used this month?" or "what did the cost
+forecast say today?" and it calls these tools:
 
-- vernier_account: your plan, this month's checks and model checks against the plan's limits,
+- vernier_account: your plan, this month's evals and model evals against the plan's limits,
   when they start again, and the upgrade link (GET /v1/account);
-- vernier_verdicts: verdicts per agent and per check over a period (GET /v1/stats);
-- vernier_recent_verdicts: the latest verdicts, one line each (GET /v1/receipts);
-- vernier_spend_history: what the spend check estimated and asked on this machine (its local log);
+- vernier_verdicts: readings per agent and per eval over a period (GET /v1/stats);
+- vernier_recent_verdicts: the latest readings, one line each (GET /v1/receipts);
+- vernier_spend_history: what the cost forecast estimated and asked on this machine (its local log);
 - vernier_spend_breakdown: what was actually spent per agent, per run and per model, from Claude
   Code's transcripts on this machine (read here; only the price list is fetched).
 
@@ -30,19 +30,22 @@ import vernier_breakdown  # noqa: E402
 import vernier_spend as v  # noqa: E402
 
 PROTOCOL = "2025-06-18"
+# the public words for the API's wire values (verdict and mode stay as the API sends them)
+SIGNALS = {"ALLOW": "GO", "BLOCK": "HOLD", "ESCALATE": "ASK", "ABSTAIN": "NO READING"}
+MODES = {"enforce": "live", "shadow": "dry run"}
 VERSION = "0.4.0"
 
 TOOLS = [
     {
         "name": "vernier_account",
-        "description": "The Vernier account: plan, checks and model checks used this month against "
+        "description": "The Vernier account: plan, evals and model evals used this month against "
         "the plan's limits, the date they start again, and the upgrade link.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "vernier_verdicts",
-        "description": "Vernier verdicts per agent and per check over a period: how many were "
-        "allowed, blocked, escalated or left undecided.",
+        "description": "Vernier readings per agent and per eval over a period: how many were "
+        "GO, HOLD, ASK (a person signs off) or NO READING.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -55,7 +58,7 @@ TOOLS = [
     },
     {
         "name": "vernier_recent_verdicts",
-        "description": "The latest Vernier verdicts, newest first: when, agent, action, verdict "
+        "description": "The latest Vernier readings, newest first: when, agent, action, reading "
         "and why.",
         "inputSchema": {
             "type": "object",
@@ -64,7 +67,7 @@ TOOLS = [
                 "only": {
                     "type": "string",
                     "enum": ["all", "stopped", "allow"],
-                    "description": "stopped: blocked or escalated only.",
+                    "description": "stopped: held (HOLD) or asked (ASK) only.",
                     "default": "all",
                 },
                 "agent": {"type": "string", "description": "One agent, by name."},
@@ -73,7 +76,7 @@ TOOLS = [
     },
     {
         "name": "vernier_spend_history",
-        "description": "What the Vernier spend check estimated for subagents on this machine and "
+        "description": "What the Vernier cost forecast estimated for subagents on this machine and "
         "when it asked before one ran, over the last days.",
         "inputSchema": {
             "type": "object",
@@ -157,7 +160,8 @@ def recent(args: dict) -> dict:
                 "agent": r.get("agent"),
                 "tool": r.get("tool"),
                 "verdict": r.get("verdict"),
-                "mode": r.get("mode"),
+                "signal": SIGNALS.get(str(r.get("verdict") or "").upper(), "NO READING"),
+                "mode": MODES.get(r.get("mode"), r.get("mode")),
                 "why": [w for w in why if w],
                 "missing_evidence": r.get("missing_evidence") or [],
                 "receipt_id": r.get("receipt_id"),
