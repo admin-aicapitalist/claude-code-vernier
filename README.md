@@ -25,13 +25,18 @@ Where the money goes, per agent type: [aicapitalist.net/cost](https://www.aicapi
 
 ## Install (Claude Code)
 
-Get a free key at the [sign-up page](https://api.aicapitalist.net/signup), then in a Claude Code session:
+In a Claude Code session:
 
 ```
 /plugin marketplace add admin-aicapitalist/claude-code-vernier
-/plugin install vernier@vernier      (paste your key when it asks)
+/plugin install vernier@vernier      (paste your key when it asks, or leave it empty)
 /vernier:setup
 ```
+
+The key is optional. Without it you get the status line, the window warnings, the call limits and
+the spend breakdown in tokens. A free key from the [sign-up page](https://api.aicapitalist.net/signup)
+adds the cost forecast before each subagent starts, learns what 1% of your window costs, and
+prices the spend breakdown in USD. Add it any time with `/plugin configure vernier@vernier`.
 
 That is all: it works in the same session. On the first tool call the plugin turns on its status
 line (your plan's five-hour and weekly usage) if you have none; if you already have your own, it

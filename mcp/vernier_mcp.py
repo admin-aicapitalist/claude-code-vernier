@@ -118,7 +118,12 @@ def setting(name: str) -> str:
 def get(path: str, params: dict | None = None) -> dict:
     key, base = setting("VERNIER_API_KEY"), setting("VERNIER_API_URL")
     if not key:
-        raise RuntimeError("no Vernier API key: run /plugin configure vernier@vernier")
+        raise RuntimeError(
+            "this needs a Vernier API key, which is optional: get a free one at "
+            + base.rstrip("/")
+            + "/signup and add it with /plugin configure vernier@vernier. Without a key, "
+            "vernier_spend_history and vernier_spend_breakdown still work"
+        )
     q = {k: val for k, val in (params or {}).items() if val not in (None, "")}
     url = base.rstrip("/") + path + ("?" + urllib.parse.urlencode(q) if q else "")
     req = urllib.request.Request(url, headers={"X-API-Key": key})

@@ -13,9 +13,9 @@
     "api_key": {
       "type": "string",
       "title": "Vernier API key",
-      "description": "Starts with vk_. No key yet? Get one free: https://api.aicapitalist.net/signup?s=plugin",
+      "description": "Optional, starts with vk_. Without it you get the status line, the window warnings and the call limits; a free key (https://api.aicapitalist.net/signup?s=plugin) adds the cost forecast before each subagent and learns what 1% of your window costs.",
       "sensitive": true,
-      "required": true
+      "required": false
     },
     "api_url": {
       "type": "string",
