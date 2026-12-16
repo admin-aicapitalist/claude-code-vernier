@@ -478,7 +478,8 @@ def flag_line(f: dict) -> str:
 def text(b: dict, top: int = 10) -> str:
     t = b["total"]
     priced = t["usd"] is not None
-    head = f"Spend {b['period']} (since {b['since']}), from this machine's Claude Code transcripts"
+    source = b.get("source") or "this machine's Claude Code transcripts"
+    head = f"Spend {b['period']} (since {b['since']}), from {source}"
     lines = [head]
     if priced:
         tail = f", about {t['window_pct']:.0f}% of a five-hour window" if t.get("window_pct") is not None else ""
@@ -501,10 +502,14 @@ def text(b: dict, top: int = 10) -> str:
         if len(rows) > top:
             lines.append(f"... and {len(rows) - top} more")
 
+    if b.get("by_harness"):
+        block("By harness", b["by_harness"])
     block("By agent", b["by_agent"])
     def run_label(r: dict) -> str:
         if r["kind"] == "background":
             return f"{r['name']} {next(iter(r['agents']), '')} (bg)"
+        if r.get("harness"):
+            return f"{r['name']} {r['kind']}, {r['harness']}"
         return f"{r['name']} {r['kind']}, {r['project'].strip('-').split('-')[-1]}"
 
     block("By run (session or background task)", b["by_run"], run_label)
@@ -522,10 +527,38 @@ def text(b: dict, top: int = 10) -> str:
     return "\n".join(lines)
 
 
+def from_remote(rb: dict) -> dict:
+    """GET /v1/meter/breakdown's answer in this report's shape."""
+    names = ", ".join(r["name"] for r in rb.get("by_harness") or []) or "none yet"
+    return {
+        "period": rb["period_name"],
+        "since": time.strftime("%Y-%m-%d %H:%M", time.localtime(rb["since"])),
+        "complete": True,
+        "prices": "Vernier API",
+        "source": f"every harness on this account ({names})",
+        "total": rb["total"],
+        "by_harness": rb["by_harness"],
+        "by_agent": rb["by_agent"],
+        "by_run": rb["by_run"],
+        "by_model": rb["by_model"],
+        "unpriced_models": rb["unpriced_models"],
+        "flags": rb["flags"],
+    }
+
+
 def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
+    period = args[0] if args else "today"
+    if "--local" not in argv and period in ("5h", "today", "7d"):
+        import vernier_share as share  # imports this module: here, not at the top
+
+        rb = share.remote_breakdown(period)
+        if rb:
+            b = from_remote(rb)
+            print(json.dumps(b, indent=1) if "--json" in argv else text(b))
+            return 0
     try:
-        b = breakdown(args[0] if args else "today")
+        b = breakdown(period)
     except ValueError as e:
         print(f"Vernier: {e}")
         return 2

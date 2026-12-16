@@ -52,6 +52,12 @@
       "default": 100,
       "min": 0,
       "max": 100000
+    },
+    "share_spend": {
+      "type": "string",
+      "title": "Share spend with your account's report",
+      "description": "on (with a key): token counts per model response (never content) and your plan's window % go to the Vernier API, so /vernier:spend adds up every machine and agent on your account, and Claude sees what this window's work cost. off: everything stays here.",
+      "default": "on"
     }
   },
   "license": "MIT",
