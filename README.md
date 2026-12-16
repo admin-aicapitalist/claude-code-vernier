@@ -93,9 +93,18 @@ USD is list price (on a plan, what the same usage would cost on the API).
 For each run, the report matched Claude Code's own cost for it to four decimal places
 ([e2e report](e2e/results/2026-12-10-spend_breakdown-0.9.0.md)).
 
-- It is read from Claude Code's own transcripts on this machine (every model response logs its
-  tokens), each response once. Nothing about your usage is sent anywhere: only the price list is
-  fetched from the Vernier API, once a day, with your key. Without a key it shows tokens only.
+- It is read from Claude Code's own transcripts (every model response logs its tokens), each
+  response once. Without a key it stays on this machine and shows tokens only.
+- **With a key, sharing is on** (`share_spend`, default `on`): so the report adds up every
+  machine and agent on your account (Claude Code here, an agent such as NanoClaw elsewhere), the
+  plugin sends the Vernier API one row per model response: its message id, time, model, token
+  counts, the agent type (`main` or the subagent type), the run (a session's first 8 characters,
+  or a background task's) and its kind. It also sends your plan's five-hour and weekly window %
+  and reset time. **Never a prompt, an answer, a tool input, a file path or a project name.** Then
+  `/vernier:spend` shows the account's report with a harness column, and each prompt gives Claude
+  one line about the plan when it changed (the windows, when they are full at this pace, and what
+  this window's work cost so far per harness). Set `share_spend` to `off` with
+  `/plugin configure vernier@vernier` and nothing is sent: the report is this machine's again.
 - USD is list price; a one-hour cache write is priced at twice the input price. On a plan (Pro,
   Max, Team) it is what the same usage would cost on the API, and with the plugin's learned rate
   the report gives the share of a five-hour window it equals. On the maintainers' own sessions the
@@ -143,6 +152,7 @@ stays held. A broken forecast never holds a tool.
 | `VERNIER_HISTORY_DIR` | `~/.claude/projects` | where Claude Code keeps the transcripts the run summary is read from |
 | `VERNIER_USD_PER_PCT` | from the API | list-price USD per 1% of the five-hour window |
 | `VERNIER_API_TIMEOUT_S` | `6` | how long the estimate call may take before the forecast gives up |
+| `VERNIER_SHARE_SPEND` | `on` | with a key, share token counts and window % with your account's report; `off`: nothing is sent |
 | `VERNIER_USAGE_PAGE` | `on` | the status line reads Claude Code's `/usage` page in the background (every 30 minutes, every 2 once a window is used up) to show extra usage; `off` stops it |
 | `VERNIER_SPEND_FLAG` | `on` | the spend flag in the session start message; `off` stops it |
 | `VERNIER_SPEND_FLAG_X` | `2` | how many times its usual an agent type or run costs before it is flagged |

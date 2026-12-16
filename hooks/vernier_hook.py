@@ -35,7 +35,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vernier_spend as v  # noqa: E402
 import vernier_loop as loops  # noqa: E402
-import vernier_runs as runs  # noqa: E402
+import vernier_runs as runs
+import vernier_share as share  # noqa: E402
 
 SUBAGENT_TOOLS = ("Agent", "Task")
 # permission modes where a hook's "ask" may never reach the person (auto: settled with no prompt
@@ -487,6 +488,14 @@ def prompt_submit(inp: dict) -> dict | None:
     return {"systemMessage": text, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
+def with_plan_line(out: dict | None, line: str) -> dict:
+    """The prompt's hook answer with the API's line about the plan added to Claude's context."""
+    out = out or {}
+    h = out.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
+    h["additionalContext"] = (h.get("additionalContext", "") + "\n\n[" + line + "]").strip()
+    return out
+
+
 def main() -> int:
     try:
         inp = json.load(sys.stdin)
@@ -497,11 +506,18 @@ def main() -> int:
         event = inp.get("hook_event_name")
         if event == "SessionStart":
             out = session_start(inp)
+            share.maybe_share(inp.get("session_id"))
         elif event == "UserPromptSubmit":
             out = prompt_submit(inp)
+            share.maybe_share(inp.get("session_id"))
+            line = share.context_for(inp.get("session_id"))
+            if line:
+                out = with_plan_line(out, line)
         elif event == "Stop":
             loops.on_stop(inp)
+            share.maybe_share(inp.get("session_id"))
         elif event == "SubagentStop":
+            share.maybe_share(inp.get("session_id"))
             v.stop_work(inp.get("session_id") or "unknown", v.known_type(inp.get("agent_type")))
             try:
                 runs.on_subagent_stop(inp, v.gauge(inp.get("session_id"), inp.get("transcript_path")))
