@@ -1,6 +1,6 @@
 {
   "name": "@aicapitalist/claude-code-vernier",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Vernier for Claude Code: before a subagent starts, a forecast of what it will use of your plan's five-hour window (or of your burn plan in USD), and a HOLD before it would use it up. Ask Claude for your Vernier numbers: plan use, readings, forecast history.",
   "keywords": [
     "claude-code",
