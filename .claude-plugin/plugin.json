@@ -21,7 +21,7 @@
       "type": "string",
       "title": "Vernier API address",
       "description": "Leave as it is unless told otherwise.",
-      "default": "https://vernier-api-4sut5e5a6q-ez.a.run.app"
+      "default": "https://api.aicapitalist.net"
     },
     "mode": {
       "type": "string",
