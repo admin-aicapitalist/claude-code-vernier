@@ -141,7 +141,7 @@ stays held. A broken forecast never holds a tool.
 
 | Setting | Default | |
 |---|---|---|
-| `VERNIER_API_URL`, `VERNIER_API_KEY` | | the Vernier API and your key |
+| `VERNIER_API_URL`, `VERNIER_API_KEY` | `https://api.aicapitalist.net`, none | the Vernier API and your key |
 | `VERNIER_MODE` | `live` | `dry-run` for notes only (`enforce` and `shadow` still work) |
 | `VERNIER_LIMIT_ASK_AT` | `80` | % of a window |
 | `VERNIER_SPEND_CAP_USD` | | pay per token: the session's burn plan in USD |

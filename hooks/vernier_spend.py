@@ -48,7 +48,7 @@ OPTIONS = {
     "VERNIER_LIMIT_SUBAGENT_CALLS": "SUBAGENT_CALLS",
     "VERNIER_SHARE_SPEND": "SHARE_SPEND",
 }
-DEFAULTS = {"VERNIER_API_URL": "https://vernier-api-4sut5e5a6q-ez.a.run.app", "VERNIER_MODE": "enforce"}
+DEFAULTS = {"VERNIER_API_URL": "https://api.aicapitalist.net", "VERNIER_MODE": "enforce"}
 
 
 def env(name: str, default: str = "") -> str:
